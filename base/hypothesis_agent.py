@@ -2213,9 +2213,47 @@ def evaluate_and_advance_open_puzzles(cur) -> list[dict]:
                 """,
                 (
                     p["puzzle_id"],
-                    "ptfe-to-bioceramic" if p["puzzle_id"] == "smorf-hla-immunopeptidomics" else "desalination-brine-upcycling",
+                    "ptfe-to-bioceramic" if p["puzzle_id"] in ("smorf-hla-immunopeptidomics", "kaist-colorectal-cancer-reversion") else "desalination-brine-upcycling",
                 ),
             )
+            if p["puzzle_id"] == "kaist-colorectal-cancer-reversion":
+                kaist_cohorts = [
+                    ("M1_Anchor", "KAIST_Pioneer_TF", "Q9Y261", "Homo sapiens"),
+                    ("M1_Anchor", "KAIST_Master_TF", "P10242", "Homo sapiens"),
+                    ("M1_Anchor", "Colorectal_WNT_TF", "P35222", "Homo sapiens"),
+                    ("M1_Anchor", "Colorectal_TGFb_TF", "Q13485", "Homo sapiens"),
+                    ("M1_Anchor", "Colorectal_Hippo_TF", "Q99594", "Homo sapiens"),
+                    ("M1_Anchor", "Enterocyte_Diff_TF", "P49715", "Homo sapiens"),
+                    ("M1_Anchor", "Membrane_Caveolin", "Q03135", "Homo sapiens"),
+                    ("M2_Scissor", "KAIST_Zn_Deacetylase", "Q92769", "Homo sapiens"),
+                    ("M2_Scissor", "KAIST_Zn_Deacetylase_Ortholog", "P70288", "Mus musculus"),
+                    ("M2_Scissor", "KAIST_Zn_Deacetylase_Ortholog", "P56519", "Gallus gallus"),
+                    ("M2_Scissor", "KAIST_MYB_TAD_Regulator", "P10242", "Homo sapiens"),
+                ]
+                for k_role, k_sub, k_uid, k_org in kaist_cohorts:
+                    cur.execute(
+                        """
+                        SELECT name, length(sequence), molecular_weight(sequence)/1000.0,
+                               isoelectric_point(sequence), gravy_score(sequence), sequence_entropy(sequence)
+                        FROM proteins WHERE uniprot_id = %s;
+                        """,
+                        (k_uid,),
+                    )
+                    kr = cur.fetchone()
+                    if kr:
+                        cur.execute(
+                            """
+                            INSERT INTO bio_domain_atlas (
+                                pipeline_family, module_role, subtype, uniprot_id, organism_name,
+                                protein_description, seq_length, mw_kda, isoelectric_pi, gravy_hydropathy, shannon_entropy
+                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (pipeline_family, module_role, subtype, uniprot_id) DO NOTHING;
+                            """,
+                            (
+                                p["puzzle_id"], k_role, k_sub, k_uid, k_org,
+                                split_desc(kr[0]), int(kr[1]), float(kr[2]), float(kr[3]), float(kr[4]), float(kr[5]),
+                            ),
+                        )
             for sl in p["slots"]:
                 if sl["uid"] and sl["role"] in ("M1_Anchor", "M2_Scissor", "M3_Sink", "M4_Beacon"):
                     cur.execute(
