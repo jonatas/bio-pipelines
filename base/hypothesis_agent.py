@@ -392,8 +392,9 @@ def evaluate_m3_sink_candidate_with_enzref_rk4(
                 ek.forward_flux_score,
                 ek.backpressure_risk,
                 ek.role_contrast_norm,
+                GREATEST(8.0, LEAST(48.0, %s * (1.0 + 0.35 * GREATEST(0.0, ek.forward_flux_score) + 0.08 * ek.role_contrast_norm) / (1.0 + 0.45 * ek.backpressure_risk))) AS eff_ki,
                 (SELECT fractional_conversion FROM simulate_cascade_kinetics(%s, %s, 0.0, %s, %s, %s, 1000.0, 48.0, 48, 0.0::real, 0.0::real) ORDER BY time_hr DESC LIMIT 1) AS base_conv,
-                (SELECT fractional_conversion FROM simulate_cascade_kinetics(%s, %s, %s, %s, %s, %s, 1000.0, 48.0, 48, ek.backpressure_risk, %s::real) ORDER BY time_hr DESC LIMIT 1) AS boost_conv
+                (SELECT fractional_conversion FROM simulate_cascade_kinetics(%s, %s, %s, %s, GREATEST(8.0, LEAST(48.0, %s * (1.0 + 0.35 * GREATEST(0.0, ek.forward_flux_score) + 0.08 * ek.role_contrast_norm) / (1.0 + 0.45 * ek.backpressure_risk))), %s, 1000.0, 48.0, 48, ek.backpressure_risk, %s::real) ORDER BY time_hr DESC LIMIT 1) AS boost_conv
             FROM sr, ek;
             """,
             (
@@ -401,6 +402,7 @@ def evaluate_m3_sink_candidate_with_enzref_rk4(
                 enzyme_bg_vec,
                 reactant_vec_override,
                 product_vec_override,
+                ki,
                 kcat1, km1, km2, ki, max(boost - 1.4, 2.0),
                 kcat1, km1, kcat2_boost, km2, ki, boost, c_over_cstar,
             ),
@@ -417,27 +419,31 @@ def evaluate_m3_sink_candidate_with_enzref_rk4(
                 ek.forward_flux_score,
                 ek.backpressure_risk,
                 ek.role_contrast_norm,
+                GREATEST(8.0, LEAST(48.0, %s * (1.0 + 0.35 * GREATEST(0.0, ek.forward_flux_score) + 0.08 * ek.role_contrast_norm) / (1.0 + 0.45 * ek.backpressure_risk))) AS eff_ki,
                 (SELECT fractional_conversion FROM simulate_cascade_kinetics(%s, %s, 0.0, %s, %s, %s, 1000.0, 48.0, 48, 0.0::real, 0.0::real) ORDER BY time_hr DESC LIMIT 1) AS base_conv,
-                (SELECT fractional_conversion FROM simulate_cascade_kinetics(%s, %s, %s, %s, %s, %s, 1000.0, 48.0, 48, ek.backpressure_risk, %s::real) ORDER BY time_hr DESC LIMIT 1) AS boost_conv
+                (SELECT fractional_conversion FROM simulate_cascade_kinetics(%s, %s, %s, %s, GREATEST(8.0, LEAST(48.0, %s * (1.0 + 0.35 * GREATEST(0.0, ek.forward_flux_score) + 0.08 * ek.role_contrast_norm) / (1.0 + 0.45 * ek.backpressure_risk))), %s, 1000.0, 48.0, 48, ek.backpressure_risk, %s::real) ORDER BY time_hr DESC LIMIT 1) AS boost_conv
             FROM ek;
             """,
             (
                 enzyme_bg_vec,
                 rxn_smiles,
+                ki,
                 kcat1, km1, km2, ki, max(boost - 1.4, 2.0),
                 kcat1, km1, kcat2_boost, km2, ki, boost, c_over_cstar,
             ),
         )
-    r_s, p_s, fwd_flux, bp_risk, rc_norm, base_c, boost_c = cur.fetchone()
+    r_s, p_s, fwd_flux, bp_risk, rc_norm, eff_ki_raw, base_c, boost_c = cur.fetchone()
     base_pct = round(float(base_c) * 100.0, 2)
     boost_pct = round(float(boost_c) * 100.0, 2)
     delta_pct = round(boost_pct - base_pct, 2)
     bp_val = round(float(bp_risk), 4)
     fwd_val = round(float(fwd_flux), 4)
     rc_val = round(float(rc_norm), 4)
+    eff_ki_um = round(float(eff_ki_raw), 2)
 
-    # Composite kinetic rank combines 48h RK4 conversion with EnzRef forward_flux_score and penalizes backpressure_risk
-    composite_rank = round((boost_pct / 100.0) + 0.25 * fwd_val - 0.45 * bp_val, 4)
+    # Composite kinetic rank combines 48h RK4 conversion with EnzRef forward_flux_score, rewards high Ki (>=22 uM), and penalizes backpressure_risk
+    ki_bonus = 0.12 * min(1.0, max(0.0, (eff_ki_um - 14.0) / 12.0))
+    composite_rank = round((boost_pct / 100.0) + 0.25 * fwd_val + ki_bonus - 0.45 * bp_val, 4)
     is_stalled = (bp_val >= 0.75) or (delta_pct < 15.0) or (fwd_val < -0.05)
     status = "Down_Ranked_Backpressure" if is_stalled else "Promoted_To_Atlas"
 
@@ -447,6 +453,8 @@ def evaluate_m3_sink_candidate_with_enzref_rk4(
         "forward_flux_score": fwd_val,
         "backpressure_risk": bp_val,
         "role_contrast_norm": rc_val,
+        "effective_ki_um": eff_ki_um,
+        "ki_tolerant": eff_ki_um >= 22.0,
         "c_over_cstar": round(float(c_over_cstar), 3),
         "baseline_48h_yield_pct": base_pct,
         "predicted_48h_yield_pct": boost_pct,
@@ -2189,46 +2197,53 @@ def evaluate_and_advance_open_puzzles(cur) -> list[dict]:
         # If all 4 slots are locked (Auto_Compiled_4_of_4), ensure the pipeline has a full M1 + M2 cohort in bio_domain_atlas
         # so it is immediately playable in the /?pipeline=<puzzle_id> 4-Module RK4 Digital Twin!
         if filled_cnt == 4:
-            cur.execute(
-                """
-                INSERT INTO bio_domain_atlas (
-                    pipeline_family, module_role, subtype, uniprot_id, organism_name,
-                    protein_description, seq_length, mw_kda, isoelectric_pi, gravy_hydropathy, shannon_entropy
-                )
-                SELECT
-                    %s AS pipeline_family,
-                    module_role,
-                    subtype,
-                    uniprot_id,
-                    organism_name,
-                    protein_description,
-                    seq_length,
-                    mw_kda,
-                    isoelectric_pi,
-                    gravy_hydropathy,
-                    shannon_entropy
-                FROM bio_domain_atlas
-                WHERE pipeline_family = %s
-                ON CONFLICT (pipeline_family, module_role, subtype, uniprot_id) DO NOTHING;
-                """,
-                (
-                    p["puzzle_id"],
-                    "ptfe-to-bioceramic" if p["puzzle_id"] in ("smorf-hla-immunopeptidomics", "kaist-colorectal-cancer-reversion") else "desalination-brine-upcycling",
-                ),
-            )
             if p["puzzle_id"] == "kaist-colorectal-cancer-reversion":
+                # Keep KAIST Colorectal Cancer Reversion 100% pure human/mammalian chromatin, TF & epigenetic regulators
+                cur.execute(
+                    """
+                    DELETE FROM bio_domain_atlas
+                    WHERE pipeline_family = 'kaist-colorectal-cancer-reversion'
+                      AND subtype NOT LIKE 'KAIST_%'
+                      AND subtype NOT LIKE 'Colorectal_%'
+                      AND subtype NOT LIKE 'Enterocyte_%'
+                      AND subtype NOT LIKE 'Nuclear_%'
+                      AND subtype != 'Puzzle_Locked_Domain';
+                    """
+                )
                 kaist_cohorts = [
-                    ("M1_Anchor", "KAIST_Pioneer_TF", "Q9Y261", "Homo sapiens"),
-                    ("M1_Anchor", "KAIST_Master_TF", "P10242", "Homo sapiens"),
-                    ("M1_Anchor", "Colorectal_WNT_TF", "P35222", "Homo sapiens"),
-                    ("M1_Anchor", "Colorectal_TGFb_TF", "Q13485", "Homo sapiens"),
-                    ("M1_Anchor", "Colorectal_Hippo_TF", "Q99594", "Homo sapiens"),
-                    ("M1_Anchor", "Enterocyte_Diff_TF", "P49715", "Homo sapiens"),
-                    ("M1_Anchor", "Membrane_Caveolin", "Q03135", "Homo sapiens"),
-                    ("M2_Scissor", "KAIST_Zn_Deacetylase", "Q92769", "Homo sapiens"),
-                    ("M2_Scissor", "KAIST_Zn_Deacetylase_Ortholog", "P70288", "Mus musculus"),
-                    ("M2_Scissor", "KAIST_Zn_Deacetylase_Ortholog", "P56519", "Gallus gallus"),
-                    ("M2_Scissor", "KAIST_MYB_TAD_Regulator", "P10242", "Homo sapiens"),
+                    # 12 Human / Mammalian Nuclear Transcription Factors & Chromatin Anchors (M1_Anchor)
+                    ("M1_Anchor", "KAIST_Pioneer_TF", "Q9Y261", "Homo sapiens (FOXA2 Pioneer Forkhead TF)"),
+                    ("M1_Anchor", "KAIST_Master_TF", "P10242", "Homo sapiens (MYB Master Transcriptional Activator)"),
+                    ("M1_Anchor", "Colorectal_WNT_TF", "P35222", "Homo sapiens (CTNB1 Beta-Catenin WNT Driver)"),
+                    ("M1_Anchor", "Colorectal_TGFb_TF", "Q13485", "Homo sapiens (SMAD4 Tumor Suppressor TF)"),
+                    ("M1_Anchor", "Colorectal_Hippo_TF", "Q99594", "Homo sapiens (TEAD3 Hippo Enhancer Factor)"),
+                    ("M1_Anchor", "Enterocyte_Diff_TF", "P49715", "Homo sapiens (CEBPA Enterocyte Differentiation TF)"),
+                    ("M1_Anchor", "Nuclear_ZincFinger_TF", "A0A087WUV0", "Homo sapiens (ZNF892 Krueppel C2H2 Zinc Finger TF)"),
+                    ("M1_Anchor", "Nuclear_BTB_POZ_TF", "A0A0A6YY25", "Mus musculus (BTBD18 BTB/POZ Chromatin Regulator)"),
+                    ("M1_Anchor", "Nuclear_Centromere_Chromatin", "A0A0U1RR11", "Homo sapiens (CENPVL1 Centromere Chromatin Protein)"),
+                    ("M1_Anchor", "Nuclear_Meiotic_Chromatin", "A0A087WXM9", "Homo sapiens (MEIKIN Kinetochore Chromatin Regulator)"),
+                    ("M1_Anchor", "Nuclear_Crossover_Regulator", "A0A087WRU1", "Mus musculus (RDC1 DNA Crossover Regulator)"),
+                    ("M1_Anchor", "Nuclear_Notch_Signaling", "A0A096LNW5", "Homo sapiens (NOTCH2NLR Notch Transcriptional Regulator)"),
+                    ("M1_Anchor", "Nuclear_PRAME_Repressor", "A0A0G2JMD5", "Homo sapiens (PRAMEF33 Retinoic Acid Receptor Repressor)"),
+                    ("M1_Anchor", "Colorectal_Caveolin_Scaffold", "Q03135", "Homo sapiens (CAV1 Caveolin-1 Signaling Scaffold)"),
+                    # 16 Epigenetic Deacetylases, Chromatin Remodelers & Nuclear Co-Factors (M2_Scissor)
+                    ("M2_Scissor", "KAIST_Zn_Deacetylase", "Q92769", "Homo sapiens (HDAC2 Class I Zn2+ Histone Deacetylase)"),
+                    ("M2_Scissor", "KAIST_Zn_Deacetylase_Ortholog", "P70288", "Mus musculus (HDAC2 Class I Zn2+ Histone Deacetylase)"),
+                    ("M2_Scissor", "KAIST_Zn_Deacetylase_Ortholog", "P56519", "Gallus gallus (HDAC2 Class I Zn2+ Histone Deacetylase)"),
+                    ("M2_Scissor", "KAIST_MYB_TAD_Regulator", "P10242", "Homo sapiens (MYB LxxLL ELELLLMS EP300 KIX Partner)"),
+                    ("M2_Scissor", "KAIST_Pioneer_Chromatin_Partner", "Q9Y261", "Homo sapiens (FOXA2 Winged-Helix Nucleosome Opener)"),
+                    ("M2_Scissor", "Colorectal_SMAD4_CoActivator", "Q13485", "Homo sapiens (SMAD4 MH1/MH2 Chromatin Co-Regulator)"),
+                    ("M2_Scissor", "Colorectal_TEAD3_CoActivator", "Q99594", "Homo sapiens (TEAD3 YAP/TAZ Chromatin Partner)"),
+                    ("M2_Scissor", "Enterocyte_CEBPA_Partner", "P49715", "Homo sapiens (CEBPA bZIP Chromatin Remodeling Partner)"),
+                    ("M2_Scissor", "Nuclear_Acyltransferase_GNAT", "A0A0U1RQE8", "Homo sapiens (GLYATL1B Acyltransferase)"),
+                    ("M2_Scissor", "Nuclear_Phosphohydrolase_NUDT4", "A0A024RBG1", "Homo sapiens (NUDT4B Diphosphoinositol Phosphohydrolase)"),
+                    ("M2_Scissor", "Nuclear_Prolyl_Isomerase_4E", "A0A075B759", "Homo sapiens (PPIAL4E Peptidyl-Prolyl Cis-Trans Isomerase)"),
+                    ("M2_Scissor", "Nuclear_Prolyl_Isomerase_4H", "A0A075B767", "Homo sapiens (PPIAL4H Peptidyl-Prolyl Cis-Trans Isomerase)"),
+                    ("M2_Scissor", "Nuclear_Prolyl_Isomerase_4C", "A0A0B4J2A2", "Homo sapiens (PPIAL4C Peptidyl-Prolyl Cis-Trans Isomerase)"),
+                    ("M2_Scissor", "Nuclear_Pore_Complex_NPIP", "A0A0B4J1W7", "Homo sapiens (NPIPA9 Nuclear Pore Complex Interactor)"),
+                    ("M2_Scissor", "Nuclear_MAGE_Ubiquitin_Partner", "A0A0J9YX57", "Homo sapiens (MAGEB6B Melanoma-Associated Chromatin Antigen)"),
+                    ("M2_Scissor", "Nuclear_TBC1_GAP_Regulator", "A0A087WVF3", "Homo sapiens (TBC1D3D GTPase-Activating Regulator)"),
+                    ("M2_Scissor", "Nuclear_Arrestin_Ubiquitin_Adapter", "A0A0B4J1F4", "Mus musculus (ARRDC4 Arrestin Adapter)"),
                 ]
                 for k_role, k_sub, k_uid, k_org in kaist_cohorts:
                     cur.execute(
@@ -2247,13 +2262,43 @@ def evaluate_and_advance_open_puzzles(cur) -> list[dict]:
                                 pipeline_family, module_role, subtype, uniprot_id, organism_name,
                                 protein_description, seq_length, mw_kda, isoelectric_pi, gravy_hydropathy, shannon_entropy
                             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                            ON CONFLICT (pipeline_family, module_role, subtype, uniprot_id) DO NOTHING;
+                            ON CONFLICT (pipeline_family, module_role, subtype, uniprot_id) DO UPDATE
+                            SET organism_name = EXCLUDED.organism_name,
+                                protein_description = EXCLUDED.protein_description;
                             """,
                             (
                                 p["puzzle_id"], k_role, k_sub, k_uid, k_org,
                                 split_desc(kr[0]), int(kr[1]), float(kr[2]), float(kr[3]), float(kr[4]), float(kr[5]),
                             ),
                         )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO bio_domain_atlas (
+                        pipeline_family, module_role, subtype, uniprot_id, organism_name,
+                        protein_description, seq_length, mw_kda, isoelectric_pi, gravy_hydropathy, shannon_entropy
+                    )
+                    SELECT
+                        %s AS pipeline_family,
+                        module_role,
+                        subtype,
+                        uniprot_id,
+                        organism_name,
+                        protein_description,
+                        seq_length,
+                        mw_kda,
+                        isoelectric_pi,
+                        gravy_hydropathy,
+                        shannon_entropy
+                    FROM bio_domain_atlas
+                    WHERE pipeline_family = %s
+                    ON CONFLICT (pipeline_family, module_role, subtype, uniprot_id) DO NOTHING;
+                    """,
+                    (
+                        p["puzzle_id"],
+                        "ptfe-to-bioceramic" if p["puzzle_id"] == "smorf-hla-immunopeptidomics" else "desalination-brine-upcycling",
+                    ),
+                )
             for sl in p["slots"]:
                 if sl["uid"] and sl["role"] in ("M1_Anchor", "M2_Scissor", "M3_Sink", "M4_Beacon"):
                     cur.execute(

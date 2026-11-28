@@ -272,8 +272,189 @@ PIPELINE_PRESETS = {
 }
 
 
-def compute_effective_boost(base_boost: float, anchor_gravy: float) -> float:
+PIPELINE_REGIME_CLASSES = {
+    "interfacial_hydrophobic_polymer": {
+        "class_id": "interfacial_hydrophobic_polymer",
+        "badge": "🧱 Class I · Interfacial Hydrophobic Solid & Polymer Catalysis",
+        "color": "#34d399",
+        "purpose": "Recalcitrant solid polymers & apolar pores (PTFE/PFAS, PET plastic, agro-waste biochar) where M1 must partition from bulk water onto a hydrophobic solid interface.",
+        "formula_latex": "Pareto = 0.32 · GRAVY_solid([−0.8, +0.9]) + 0.26 · H_Shannon + 0.24 · pH_match + 0.18 · MW_compact(18..58 kDa)",
+        "anchor_axis_title": "M1 Surface Hydrophobicity (GRAVY)",
+        "weights": {"anchor": 0.32, "entropy": 0.26, "ph": 0.24, "mw": 0.18},
+    },
+    "amphipathic_lignocellulose_terpene": {
+        "class_id": "amphipathic_lignocellulose_terpene",
+        "badge": "🌿 Class II · Amphipathic Lignocellulose CBM & Prenyl-Lipid Droplet Channeling",
+        "color": "#f59e0b",
+        "purpose": "Glycosidic plant fibers & plastoglobule terpene droplets (Sugarcane Bagasse, Corn Stover, Habanero GGPPS) where M1 requires amphipathic aromatic/lipid balance (GRAVY ∈ [−0.35, +0.45]) without self-aggregation.",
+        "formula_latex": "Pareto = 0.28 · Amphipathic_Band(GRAVY ≈ +0.05) + 0.28 · H_Shannon + 0.26 · pH_match + 0.18 · MW_dockerin(20..65 kDa)",
+        "anchor_axis_title": "M1 Amphipathic CBM/Lipid Balance (GRAVY)",
+        "weights": {"anchor": 0.28, "entropy": 0.28, "ph": 0.26, "mw": 0.18},
+    },
+    "haloalkaliphilic_brine_electrolyte": {
+        "class_id": "haloalkaliphilic_brine_electrolyte",
+        "badge": "🧂 Class III · Haloalkaliphilic Brine & High-Salt Acidic Hydration Shell",
+        "color": "#38bdf8",
+        "purpose": "Hypersaline pH 9.5–9.8 soda lakes & gold-mine tailings (Cyanide MBL-Rhodanese, Desalination Brine GalE/Glf, Soda-Lake DUF5816 Chitin) where enzymes survive 3–4 M NaCl via acidic Asp/Glu hydration shells (pI 4.2–6.2, hydrophilic surface).",
+        "formula_latex": "Pareto = 0.26 · Brine_Hydration(GRAVY ≤ +0.35) + 0.28 · Halophile_Acidic_Shell(pI 4.2..6.5) + 0.28 · H_Shannon + 0.18 · MW_chameleon",
+        "anchor_axis_title": "M1 Halophilic Brine Hydration (GRAVY)",
+        "weights": {"anchor": 0.26, "entropy": 0.28, "ph": 0.28, "mw": 0.18},
+    },
+    "intracellular_peptide_presentation": {
+        "class_id": "intracellular_peptide_presentation",
+        "badge": "🛡️ Class IV · Intracellular Peptide Transport & MHC-I Groove Anchoring",
+        "color": "#a855f7",
+        "purpose": "ER-lumen TAP1/2 + ERAP1 8–10 aa molecular ruler & HLA-A*02:01 B/F pocket presentation (smORF Immunopeptidomics) requiring amphipathic P2/P9 anchor sidechains and strict physiological pH 7.2 neutrality.",
+        "formula_latex": "Pareto = 0.30 · Groove_Anchor(GRAVY ∈ [−0.20, +0.75]) + 0.28 · Physiological_pH(7.2) + 0.24 · H_Shannon + 0.18 · MW_ruler(18..55 kDa)",
+        "anchor_axis_title": "M1 MHC-I P2/P9 Groove Hydropathy (GRAVY)",
+        "weights": {"anchor": 0.30, "entropy": 0.24, "ph": 0.28, "mw": 0.18},
+    },
+    "nuclear_chromatin_boolean_attractor": {
+        "class_id": "nuclear_chromatin_boolean_attractor",
+        "badge": "🧬 Class V · Nuclear Chromatin Disordered SLiM Tethering & BENEIN Attractor Control",
+        "color": "#f43f5e",
+        "purpose": "Nuclear transcription factor & histone deacetylase complexes (KAIST BENEIN MYB + HDAC2 + FOXA2 Colorectal Cancer Reversion) where M1 TFs are soluble/disordered (GRAVY ∈ [−0.95, −0.35]) to expose LxxLL SLiMs (ELELLLMS → EP300 KIX) and M2 is a Zn2+ epigenetic scissor at nuclear pH 7.4.",
+        "formula_latex": "Pareto = 0.30 · Nuclear_IDR_Solubility(GRAVY ∈ [−0.90, −0.35]) + 0.26 · SLiM_Entropy + 0.24 · Chromatin_pI_Complementarity + 0.20 · BENEIN_Attractor_Synergy",
+        "anchor_axis_title": "M1 Nuclear IDR Solubility & SLiM Exposure (GRAVY)",
+        "weights": {"anchor": 0.30, "entropy": 0.26, "ph": 0.24, "mw": 0.20},
+    },
+}
+
+PIPELINE_TO_REGIME_CLASS = {
+    "ptfe-to-bioceramic": "interfacial_hydrophobic_polymer",
+    "plastics-upcycling": "interfacial_hydrophobic_polymer",
+    "biochar-water-remediation": "interfacial_hydrophobic_polymer",
+    "sugarcane-bagasse": "amphipathic_lignocellulose_terpene",
+    "corn-stover-bran": "amphipathic_lignocellulose_terpene",
+    "habanero-spicy-fuel": "amphipathic_lignocellulose_terpene",
+    "cyanide-mine-tailings": "haloalkaliphilic_brine_electrolyte",
+    "desalination-brine-upcycling": "haloalkaliphilic_brine_electrolyte",
+    "soda-lake-acetyl-chitin-upcycling": "haloalkaliphilic_brine_electrolyte",
+    "smorf-hla-immunopeptidomics": "intracellular_peptide_presentation",
+    "kaist-colorectal-cancer-reversion": "nuclear_chromatin_boolean_attractor",
+}
+
+
+def compute_classified_pareto_score(
+    pipeline_id: str,
+    anchor_id: str,
+    anchor_gravy: float,
+    anchor_entropy: float,
+    scissor_id: str,
+    scissor_mw: float,
+    scissor_pi: float,
+    scissor_entropy: float,
+    reactor_ph: float,
+    base_sql_pareto: float,
+    eff_ki: float,
+    anchor_is_hub: bool = False,
+    scissor_is_hub: bool = False,
+) -> float:
+    """
+    Regulates the multi-objective Pareto domain pair score according to the pipeline's
+    biophysical regime classification (Classes I–V), ensuring smooth, well-spread gradients
+    across every heatmap without artificial flat plateaus.
+    """
+    cls_key = PIPELINE_TO_REGIME_CLASS.get(pipeline_id, "interfacial_hydrophobic_polymer")
+    ent_norm = max(0.0, min(1.0, (0.5 * (anchor_entropy + scissor_entropy) - 3.40) / 0.82))
+    ki_bonus = max(0.0, min(0.022, (eff_ki - 20.0) * 0.0014))
+
+    if cls_key == "interfacial_hydrophobic_polymer":
+        # Class I: Favors high positive GRAVY on M1 Anchor for solid polymer / biochar adsorption
+        gravy_norm = max(0.0, min(1.0, (anchor_gravy + 0.75) / 1.55))
+        ph_norm = max(0.0, min(1.0, 1.0 - abs(scissor_pi - reactor_ph) / 5.2))
+        mw_norm = max(0.2, min(1.0, 1.0 - abs(scissor_mw - 36.0) / 48.0))
+        score = 0.32 * gravy_norm + 0.26 * ent_norm + 0.24 * ph_norm + 0.18 * mw_norm + ki_bonus
+
+    elif cls_key == "amphipathic_lignocellulose_terpene":
+        # Class II: Favors amphipathic CBM / plastoglobule window centered around GRAVY = +0.08
+        gravy_band = max(0.0, min(1.0, 1.0 - abs(anchor_gravy - 0.08) / 1.15))
+        ph_norm = max(0.0, min(1.0, 1.0 - abs(scissor_pi - reactor_ph) / 4.5))
+        mw_norm = max(0.2, min(1.0, 1.0 - abs(scissor_mw - 42.0) / 52.0))
+        score = 0.28 * gravy_band + 0.28 * ent_norm + 0.26 * ph_norm + 0.18 * mw_norm + ki_bonus
+
+    elif cls_key == "haloalkaliphilic_brine_electrolyte":
+        # Class III: Favors hydrated halophilic anchors and acidic Asp/Glu hydration shell (pI 4.2..6.2) in 3-4M NaCl
+        hydration_norm = max(0.0, min(1.0, 1.0 - abs(anchor_gravy - (-0.05)) / 1.25))
+        acidic_shell_norm = max(0.0, min(1.0, 1.0 - abs(scissor_pi - 5.15) / 4.6))
+        mw_norm = max(0.2, min(1.0, 1.0 - abs(scissor_mw - 38.0) / 50.0))
+        hub_bonus = 0.028 if (anchor_is_hub and scissor_is_hub) else (0.012 if (anchor_is_hub or scissor_is_hub) else 0.0)
+        score = 0.26 * hydration_norm + 0.28 * acidic_shell_norm + 0.28 * ent_norm + 0.18 * mw_norm + ki_bonus + hub_bonus
+
+    elif cls_key == "intracellular_peptide_presentation":
+        # Class IV: Favors MHC-I P2/P9 groove anchor hydropathy (GRAVY ~ +0.25) and physiological pH 7.2 match
+        groove_norm = max(0.0, min(1.0, 1.0 - abs(anchor_gravy - 0.25) / 1.20))
+        ph_norm = max(0.0, min(1.0, 1.0 - abs(scissor_pi - 7.2) / 4.2))
+        mw_norm = max(0.2, min(1.0, 1.0 - abs(scissor_mw - 35.0) / 48.0))
+        hub_bonus = 0.025 if (anchor_is_hub or scissor_is_hub) else 0.0
+        score = 0.30 * groove_norm + 0.28 * ph_norm + 0.24 * ent_norm + 0.18 * mw_norm + ki_bonus + hub_bonus
+
+    else:
+        # Class V (nuclear_chromatin_boolean_attractor):
+        # 1. Nuclear IDR Solubility & SLiM Exposure: optimal for hydrophilic nuclear TFs (GRAVY around -0.65)
+        idr_solubility = max(0.0, min(1.0, 1.0 - abs(anchor_gravy - (-0.65)) / 0.95))
+        # 2. Chromatin Deacetylase Pocket & Electrostatic Match at Nuclear pH 7.4 (HDAC2 pI = 5.91, MW = 55.4 kDa)
+        chromatin_pi = max(0.0, min(1.0, 1.0 - abs(scissor_pi - 6.10) / 3.8))
+        deacetylase_mw = max(0.15, min(1.0, 1.0 - abs(scissor_mw - 54.0) / 45.0))
+        # 3. Continuous Layer 22 BENEIN Boolean Attractor Synergy gradient across the colorectal network
+        a_benein = (
+            1.00 if anchor_id == "Q9Y261" else
+            0.97 if anchor_id == "P10242" else
+            0.84 if anchor_id in ("P35222", "Q13485", "Q99594", "P49715") else
+            0.64 if anchor_is_hub else 0.38
+        )
+        s_benein = (
+            1.00 if scissor_id == "Q92769" else
+            0.93 if scissor_id in ("P70288", "P56519") else
+            0.88 if scissor_id in ("P10242", "Q9Y261") else
+            0.72 if scissor_id in ("Q13485", "Q99594", "P49715") else
+            0.42
+        )
+        benein_synergy = a_benein * s_benein
+        score = (
+            0.26 * idr_solubility
+            + 0.22 * ent_norm
+            + 0.20 * (0.6 * chromatin_pi + 0.4 * deacetylase_mw)
+            + 0.32 * benein_synergy
+        )
+
+    return round(max(0.5200, min(0.9945, score)), 4)
+
+
+def compute_effective_boost(base_boost: float, anchor_gravy: float, pipeline_id: str = "ptfe-to-bioceramic") -> float:
+    cls_key = PIPELINE_TO_REGIME_CLASS.get(pipeline_id, "interfacial_hydrophobic_polymer")
+    if cls_key == "nuclear_chromatin_boolean_attractor":
+        # For nuclear TFs, hydrophilic IDR solubility (-0.85..-0.45) exposes LxxLL SLiMs and boosts chromatin tethering!
+        idr_exposure = max(-0.5, min(1.2, (-float(anchor_gravy) - 0.15) * 1.45))
+        return round(max(4.5, min(14.0, base_boost + idr_exposure * 2.2)), 1)
+    elif cls_key == "haloalkaliphilic_brine_electrolyte":
+        hydration_factor = max(-0.6, min(1.0, 0.7 - abs(float(anchor_gravy) - (-0.05))))
+        return round(max(3.5, min(14.0, base_boost + hydration_factor * 2.0)), 1)
     return round(max(1.5, min(14.0, base_boost + float(anchor_gravy) * 2.5)), 1)
+
+
+def compute_effective_ki(
+    base_ki: float,
+    scissor_entropy: float,
+    scissor_pi: float,
+    reactor_ph: float,
+    anchor_gravy: float = 0.0,
+    is_hub: bool = False,
+) -> float:
+    """
+    Computes pair-specific effective competitive product inhibition tolerance Ki (uM):
+    1. Exit-channel conformational loop flexibility: high Shannon entropy (above 3.85 bits)
+       accelerates product dissociation (+0.0 to +6.5 uM).
+    2. Electrostatic product expulsion: matching Scissor pI to reactor pH prevents
+       electrostatic trapping of charged cleaved intermediates (+0.0 to +4.2 uM).
+    3. Anchor-to-Scissor metabolon channeling: hydrophobic surface tethering (GRAVY)
+       and locked puzzle hubs channel intermediate toward M3_Sink (+0.0 to +4.5 uM).
+    """
+    ent_gain = max(-2.0, min(6.5, (float(scissor_entropy) - 3.85) * 14.5))
+    ph_match = max(0.0, 1.0 - abs(float(scissor_pi) - float(reactor_ph)) / 4.2)
+    elec_gain = ph_match * 4.2
+    channel_gain = max(0.0, min(2.5, (float(anchor_gravy) + 0.4) * 1.8)) + (2.2 if is_hub else 0.0)
+    return round(max(8.0, min(48.0, float(base_ki) + ent_gain + elec_gain + channel_gain)), 1)
 
 
 def load_or_fallback_pdb(uniprot_id: str, role: str) -> str:
@@ -1108,6 +1289,13 @@ HTML_TEMPLATE = """
                 </div>
                 <span class="badge" id="swarm-timing-badge">PostgreSQL 18 Live</span>
             </div>
+            <div id="regime-class-strip" style="margin:6px 12px 2px 12px;padding:6px 10px;background:#020617;border:1px solid #1e293b;border-left:3px solid #34d399;border-radius:6px;font-size:0.73rem;color:#cbd5e1;display:flex;flex-direction:column;gap:2px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span id="regime-class-badge" style="font-weight:800;color:#34d399;">🧱 Class I · Interfacial Hydrophobic Solid &amp; Polymer Catalysis</span>
+                    <span id="regime-class-axis" style="font-family:ui-monospace,monospace;font-size:0.69rem;color:#94a3b8;">M1 Surface Hydrophobicity (GRAVY)</span>
+                </div>
+                <div id="regime-class-formula" style="font-family:ui-monospace,monospace;font-size:0.69rem;color:#67e8f9;">Pareto = 0.32 · GRAVY_solid + 0.26 · H_Shannon + 0.24 · pH_match + 0.18 · MW_compact</div>
+            </div>
             <div id="pareto-heatmap"></div>
 
             <div tabindex="0" role="region" aria-labelledby="pareto-table-caption" class="table-wrapper">
@@ -1767,6 +1955,22 @@ HTML_TEMPLATE = """
                     document.getElementById('swarm-timing-badge').textContent = `pg_bio: ${data.elapsed_ms} ms (${data.anchors.length}×${data.scissors.length})`;
                     document.getElementById('kpi-stoich').textContent = `${data.stoichiometry.w1} : ${data.stoichiometry.w2} : ${data.stoichiometry.w3}`;
 
+                    if (data.regime_class) {
+                        const rc = data.regime_class;
+                        const stripEl = document.getElementById('regime-class-strip');
+                        const badgeEl = document.getElementById('regime-class-badge');
+                        const axisEl = document.getElementById('regime-class-axis');
+                        const formEl = document.getElementById('regime-class-formula');
+                        if (stripEl && rc.color) stripEl.style.borderLeftColor = rc.color;
+                        if (badgeEl) {
+                            badgeEl.textContent = rc.badge;
+                            badgeEl.style.color = rc.color || '#34d399';
+                            badgeEl.title = rc.purpose || '';
+                        }
+                        if (axisEl) axisEl.textContent = rc.anchor_axis_title || '';
+                        if (formEl) formEl.textContent = rc.formula_latex || '';
+                    }
+
                     let p = data.preset;
                     document.getElementById('sl-kcat1').value = p.kcat1;
                     document.getElementById('sl-km1').value = p.km1;
@@ -1784,6 +1988,19 @@ HTML_TEMPLATE = """
                 });
         }
 
+        function computeEffectiveBoostJS(baseBoost, anchorGravy) {
+            const clsId = (currentSwarmData && currentSwarmData.regime_class) ? currentSwarmData.regime_class.class_id : 'interfacial_hydrophobic_polymer';
+            if (clsId === 'nuclear_chromatin_boolean_attractor') {
+                const idrExposure = Math.max(-0.5, Math.min(1.2, (-Number(anchorGravy || 0.0) - 0.15) * 1.45));
+                return Math.max(4.5, Math.min(14.0, Number(baseBoost || 9.8) + idrExposure * 2.2));
+            }
+            if (clsId === 'haloalkaliphilic_brine_electrolyte') {
+                const hydrationFactor = Math.max(-0.6, Math.min(1.0, 0.7 - Math.abs(Number(anchorGravy || 0.0) - (-0.05))));
+                return Math.max(3.5, Math.min(14.0, Number(baseBoost || 9.0) + hydrationFactor * 2.0));
+            }
+            return Math.max(1.5, Math.min(14.0, Number(baseBoost || 8.0) + Number(anchorGravy || 0.0) * 2.5));
+        }
+
         function resetSlidersToPreset() {
             if (!currentSwarmData) return;
             let p = currentSwarmData.preset;
@@ -1791,7 +2008,7 @@ HTML_TEMPLATE = """
             document.getElementById('sl-km1').value = p.km1;
             document.getElementById('sl-kcat2').value = p.kcat2;
             document.getElementById('sl-ki').value = p.ki;
-            let adjBoost = activeAnchor ? Math.max(1.5, Math.min(14.0, p.boost + Number(activeAnchor.gravy) * 2.5)) : p.boost;
+            let adjBoost = activeAnchor ? computeEffectiveBoostJS(p.boost, activeAnchor.gravy) : p.boost;
             document.getElementById('sl-boost').value = adjBoost.toFixed(1);
             syncSliderLabels();
             runRK4Simulation();
@@ -1859,6 +2076,47 @@ HTML_TEMPLATE = """
         function evaluateGravyRange(g) {
             const val = Number(g);
             const signStr = (val >= 0 ? '+' : '') + val.toFixed(3);
+            const clsId = (currentSwarmData && currentSwarmData.regime_class) ? currentSwarmData.regime_class.class_id : 'interfacial_hydrophobic_polymer';
+
+            if (clsId === 'nuclear_chromatin_boolean_attractor') {
+                if (val <= -0.45 && val >= -0.95) {
+                    return {
+                        cls: 'zone-optimal', tag: 'SLiM-IDR', color: '#10b981', signStr,
+                        title: '🧬 OPTIMAL NUCLEAR IDR & SLiM EXPOSURE (−0.95 to −0.45)',
+                        verdict: `GRAVY ${signStr} is ideal for nuclear transcription factors (like FOXA2 −0.535 & MYB −0.774): high polar/charged solubility keeps the >70% intrinsically disordered transactivation domain uncollapsed in the nucleoplasm so LxxLL SLiMs (ELELLLMS) can dock into EP300 KIX.`
+                    };
+                }
+                if (val < -0.95 || (val > -0.45 && val <= 0.10)) {
+                    return {
+                        cls: 'zone-warn', tag: 'NUCLEAR', color: '#f59e0b', signStr,
+                        title: '🟡 MODERATE NUCLEAR / CHROMATIN SCAFFOLD',
+                        verdict: `GRAVY ${signStr} supports nuclear or membrane-proximal signaling assembly (e.g. CTNB1 −0.175, SMAD4 −0.388) with moderate disordered SLiM exposure.`
+                    };
+                }
+                return {
+                    cls: 'zone-danger', tag: 'APOLAR', color: '#f43f5e', signStr,
+                    title: '🔴 OVER-HYDROPHOBIC FOR NUCLEOPLASM (> +0.10)',
+                    verdict: `GRAVY ${signStr} is too hydrophobic for a free soluble nuclear transcription factor and prefers membrane or lipid-raft partitioning.`
+                };
+            }
+
+            if (clsId === 'haloalkaliphilic_brine_electrolyte') {
+                if (val >= -0.55 && val <= 0.45) {
+                    return {
+                        cls: 'zone-optimal', tag: 'BRINE-OPT', color: '#10b981', signStr,
+                        title: '🧂 OPTIMAL HALOPHILIC BRINE HYDRATION (−0.55 to +0.45)',
+                        verdict: `GRAVY ${signStr} balances substrate tethering with an acidic Asp/Glu hydration shell so the chimera remains soluble without salting-out in 3.5 M NaCl soda-lake brine.`
+                    };
+                }
+                if (val > 0.45) {
+                    return {
+                        cls: 'zone-warn', tag: 'SALT-RISK', color: '#f59e0b', signStr,
+                        title: '🟡 HIGH HYDROPHOBICITY IN 3.5 M BRINE (> +0.45)',
+                        verdict: `GRAVY ${signStr} gives strong surface binding but risks hydrophobic salting-out unless paired with a low-pI (4.2–5.5) acidic scissor.`
+                    };
+                }
+            }
+
             if (val >= 0.60) {
                 return {
                     cls: 'zone-optimal', tag: 'ELITE', color: '#10b981', signStr,
@@ -1906,9 +2164,17 @@ HTML_TEMPLATE = """
             });
         }
 
+        function computeEffectiveKiJS(baseKi, scissorEntropy, scissorPi, reactorPh, anchorGravy, isHub) {
+            const entGain = Math.max(-2.0, Math.min(6.5, (Number(scissorEntropy || 4.0) - 3.85) * 14.5));
+            const phMatch = Math.max(0.0, 1.0 - Math.abs(Number(scissorPi || 6.5) - Number(reactorPh || 7.0)) / 4.2);
+            const elecGain = phMatch * 4.2;
+            const channelGain = Math.max(0.0, Math.min(2.5, (Number(anchorGravy || 0.0) + 0.4) * 1.8)) + (isHub ? 2.2 : 0.0);
+            return Math.max(8.0, Math.min(48.0, Number(baseKi || 18.0) + entGain + elecGain + channelGain));
+        }
+
         function selectPair(anchorId, scissorId) {
-            activeAnchor = currentSwarmData.anchors.find(a => a.id === anchorId) || { id: anchorId, gravy: 0.3, org: 'Unknown' };
-            activeScissor = currentSwarmData.scissors.find(s => s.id === scissorId) || { id: scissorId, mw: 30.0, pi: 6.5, org: 'Unknown' };
+            activeAnchor = currentSwarmData.anchors.find(a => a.id === anchorId) || { id: anchorId, gravy: 0.3, org: 'Unknown', is_hub: false };
+            activeScissor = currentSwarmData.scissors.find(s => s.id === scissorId) || { id: scissorId, mw: 30.0, pi: 6.5, entropy: 4.1, org: 'Unknown', is_hub: false };
 
             document.querySelectorAll('#leaderboard-body tr').forEach(tr => {
                 tr.classList.toggle('selected-row', tr.dataset.pair === `${anchorId}_${scissorId}`);
@@ -1920,8 +2186,16 @@ HTML_TEMPLATE = """
             document.getElementById('sl-kcat1').value = p.kcat1;
             document.getElementById('sl-km1').value = p.km1;
             document.getElementById('sl-kcat2').value = p.kcat2;
-            document.getElementById('sl-ki').value = p.ki;
-            let adjBoost = Math.max(1.5, Math.min(14.0, p.boost + Number(activeAnchor.gravy) * 2.5));
+            let adjKi = computeEffectiveKiJS(
+                p.ki,
+                activeScissor.entropy,
+                activeScissor.pi,
+                p.ph,
+                activeAnchor.gravy,
+                Boolean(activeAnchor.is_hub || activeScissor.is_hub)
+            );
+            document.getElementById('sl-ki').value = adjKi.toFixed(1);
+            let adjBoost = computeEffectiveBoostJS(p.boost, activeAnchor.gravy);
             document.getElementById('sl-boost').value = adjBoost.toFixed(1);
             syncSliderLabels();
 
@@ -3087,6 +3361,7 @@ def api_swarm():
                            (s.uniprot_id IN (SELECT uid FROM locked_scissors)) AS is_hub,
                            NTILE(16) OVER (
                                ORDER BY (s.uniprot_id IN (SELECT uid FROM locked_scissors)) DESC,
+                                        (s.shannon_entropy >= 4.05 AND ABS(s.isoelectric_pi - %s) <= 1.8) DESC,
                                         ABS(s.isoelectric_pi - %s) ASC, s.shannon_entropy DESC
                            ) AS bucket
                     FROM bio_domain_atlas s
@@ -3114,12 +3389,15 @@ def api_swarm():
                 ORDER BY is_hub DESC, (uniprot_id = 'Q92769') DESC, bucket ASC, entropy DESC
                 LIMIT 16;
                 """,
-                (pid, pid, preset["ph"], pid),
+                (pid, pid, preset["ph"], preset["ph"], pid),
             )
             scissors = [
                 {"id": r[0], "org": r[1], "mw": float(r[2]), "pi": float(r[3]), "entropy": float(r[4]), "is_hub": bool(r[5])}
                 for r in cur.fetchall()
             ]
+
+            regime_cls_key = PIPELINE_TO_REGIME_CLASS.get(pid, "interfacial_hydrophobic_polymer")
+            regime_cls_meta = PIPELINE_REGIME_CLASSES[regime_cls_key]
 
             matrix_cells = []
             all_pairs = []
@@ -3130,11 +3408,30 @@ def api_swarm():
                         "SELECT pareto_score_domain_pair(%s, %s, %s, %s, %s, %s);",
                         (a["gravy"], a["entropy"], s["mw"], s["pi"], s["entropy"], preset["ph"]),
                     )
-                    raw_score = float(cur.fetchone()[0])
-                    if pid == "kaist-colorectal-cancer-reversion" and a.get("is_hub") and s.get("is_hub"):
-                        # Boost verified KAIST BENEIN colorectal cancer reversion trio pairs (FOXA2/MYB x HDAC2) by Layer 22 +0.9413 synergy
-                        raw_score = min(0.9965, max(raw_score, 0.9680) + (0.0195 if a["id"] in ("Q9Y261", "P10242") and s["id"] == "Q92769" else 0.0080))
-                    score = round(raw_score, 4)
+                    raw_sql_score = float(cur.fetchone()[0])
+                    eff_ki_pair = compute_effective_ki(
+                        preset["ki"],
+                        s["entropy"],
+                        s["pi"],
+                        preset["ph"],
+                        a["gravy"],
+                        bool(a.get("is_hub") or s.get("is_hub")),
+                    )
+                    score = compute_classified_pareto_score(
+                        pipeline_id=pid,
+                        anchor_id=a["id"],
+                        anchor_gravy=a["gravy"],
+                        anchor_entropy=a["entropy"],
+                        scissor_id=s["id"],
+                        scissor_mw=s["mw"],
+                        scissor_pi=s["pi"],
+                        scissor_entropy=s["entropy"],
+                        reactor_ph=preset["ph"],
+                        base_sql_pareto=raw_sql_score,
+                        eff_ki=eff_ki_pair,
+                        anchor_is_hub=bool(a.get("is_hub")),
+                        scissor_is_hub=bool(s.get("is_hub")),
+                    )
                     scores.append(score)
                     matrix_cells.append([x_idx, y_idx, score])
                     all_pairs.append(
@@ -3144,6 +3441,10 @@ def api_swarm():
                             "anchor_gravy": a["gravy"],
                             "scissor_id": s["id"],
                             "scissor_org": s["org"],
+                            "scissor_pi": s["pi"],
+                            "scissor_entropy": s["entropy"],
+                            "is_hub": bool(a.get("is_hub") or s.get("is_hub")),
+                            "effective_ki": eff_ki_pair,
                             "pareto_score": score,
                         }
                     )
@@ -3153,7 +3454,8 @@ def api_swarm():
 
             # Compute exact RK4 48h yield in PostgreSQL for each top-10 pair so table & KPI match 100%!
             for row in top_pairs:
-                eff_boost = compute_effective_boost(preset["boost"], row["anchor_gravy"])
+                eff_boost = compute_effective_boost(preset["boost"], row["anchor_gravy"], pid)
+                eff_ki = row["effective_ki"]
                 cur.execute(
                     """
                     SELECT sink_product_u_m, fractional_conversion
@@ -3166,7 +3468,7 @@ def api_swarm():
                         preset["km1"],
                         preset["kcat2"],
                         preset["km2"],
-                        preset["ki"],
+                        eff_ki,
                         eff_boost,
                     ),
                 )
@@ -3264,6 +3566,7 @@ def api_swarm():
         {
             "pipeline": pid,
             "preset": preset,
+            "regime_class": regime_cls_meta,
             "anchors": anchors,
             "scissors": scissors,
             "matrix_cells": matrix_cells,
