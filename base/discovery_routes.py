@@ -3771,11 +3771,22 @@ def _classify_element_type(organism, family_name, pi_val, gravy_val):
 
 IDEIAME_BLOG_POSTS = [
     {
-        'date': '2026-11-27',
+        'date': '2026-11-28',
+        'slug': 'memory-ordering-release-acquire-mesi-cache-zca-whitening-pg-bio',
+        'url': 'https://ideia.me/memory-ordering-release-acquire-mesi-cache-zca-whitening-pg-bio',
+        'title': 'PostgreSQL Extension Internals in Rust (Part 2): Memory Ordering, MESI Cache Coherency, and a 10.09x Faster Lock-Free Release/Acquire ZCA Whitening Cache in pg_bio',
+        'pair': ['A0A1U7EWJ1', 'A0AAV3SNV3'],
+        'pipeline': 'know-thy-neighbour-zca-whitening',
+        'arena_url': '/compare?node1=A0A1U7EWJ1&node2=A0AAV3SNV3&preset=rangefinder',
+        'compare_url': '/compare?node1=A0A1U7EWJ1&node2=A0AAV3SNV3&preset=rangefinder',
+        'cards_url': '/cards?hub=A0A1U7EWJ1&challenger=A0AAV3SNV3',
+    },
+    {
+        'date': '2026-11-28',
         'slug': 'benein-boolean-attractor-kaist-colorectal-cancer-reversion-pg-bio',
         'url': 'https://ideia.me/benein-boolean-attractor-kaist-colorectal-cancer-reversion-pg-bio',
-        'title': 'Layer 22 Bit-Sliced 64-Way BENEIN Boolean Attractor & Synergistic Cancer Reversion Control (KAIST MYB + HDAC2 + FOXA2) in pg_bio',
-        'pair': ['Q92769', 'P10242'],
+        'title': "From Cytotoxic Destruction to Attractor Control: How pg_bio Brings KAIST's BENEIN Boolean Network Cancer Reversion (MYB + HDAC2 + FOXA2) into PostgreSQL 18 at 184.8M Trajectories/Sec",
+        'pair': ['Q9Y261', 'Q92769'],
         'pipeline': 'kaist-colorectal-cancer-reversion',
         'arena_url': '/?pipeline=kaist-colorectal-cancer-reversion',
         'compare_url': '/compare?node1=Q92769&node2=P10242&preset=rangefinder',
