@@ -4515,7 +4515,7 @@ def api_code_reload_status():
 if __name__ == "__main__":
     import glob as _glob
     import sys
-    host = os.getenv("SWARM_WEB_HOST", "0.0.0.0")
+    host = os.getenv("SWARM_WEB_HOST", "127.0.0.1")
     port = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.getenv("SWARM_WEB_PORT", "8090"))
     use_reloader = os.getenv("SWARM_WEB_RELOAD", "1") not in ("0", "false", "False")
     base_dir = os.path.dirname(os.path.abspath(__file__))
