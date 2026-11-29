@@ -3777,6 +3777,28 @@ def _classify_element_type(organism, family_name, pi_val, gravy_val):
 
 IDEIAME_BLOG_POSTS = [
     {
+        'date': '2026-11-29',
+        'slug': 'metalmers-cshm-bvs-cgr-mahalanobis-ood-gate-pg-bio',
+        'url': 'https://ideia.me/metalmers-cshm-bvs-cgr-mahalanobis-ood-gate-pg-bio',
+        'title': '3D Metalloenzyme Coordination Polyhedra (CShM, BVS & Vacancy Cones) and 96-Byte CGR POPCNT + Mahalanobis Chi2(16) OOD Gates in pg_bio',
+        'pair': ['A0ABD6AX71', 'M0AE48'],
+        'pipeline': 'cyanide-mine-tailings',
+        'arena_url': '/compare?node1=A0ABD6AX71&node2=M0AE48&preset=rangefinder',
+        'compare_url': '/compare?node1=A0ABD6AX71&node2=M0AE48&preset=rangefinder',
+        'cards_url': '/cards?hub=A0ABD6AX71&challenger=M0AE48',
+    },
+    {
+        'date': '2026-11-28',
+        'slug': 'flex3di-cryptic-pocket-breathing-popcnt-sketch-pg-bio',
+        'url': 'https://ideia.me/flex3di-cryptic-pocket-breathing-popcnt-sketch-pg-bio',
+        'title': 'Sequence-Encoded 3Di Conformational Entropy, Cryptic Pocket Breathing Gates & 128-Bit 64-Hot POPCNT Structural Sketches in pg_bio',
+        'pair': ['A0ABD5UZ94', 'D3SWG7'],
+        'pipeline': 'ptfe-to-bioceramic',
+        'arena_url': '/compare?node1=A0ABD5UZ94&node2=D3SWG7&preset=rangefinder',
+        'compare_url': '/compare?node1=A0ABD5UZ94&node2=D3SWG7&preset=rangefinder',
+        'cards_url': '/cards?hub=A0ABD5UZ94&challenger=D3SWG7',
+    },
+    {
         'date': '2026-11-28',
         'slug': 'memory-ordering-release-acquire-mesi-cache-zca-whitening-pg-bio',
         'url': 'https://ideia.me/memory-ordering-release-acquire-mesi-cache-zca-whitening-pg-bio',

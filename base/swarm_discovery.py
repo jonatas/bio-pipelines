@@ -145,14 +145,14 @@ class AdaptiveLatencyGovernor:
     CONTENTION_STEP_MS_FLOOR = 680.0
 
     WORKER_PROFILES = {
-        16: {"mode": "IDLE_HYPER_16W",  "neighbor_limit": 12, "sleep_sec": 0.0,   "pocket_batch": 16},
-        12: {"mode": "IDLE_TURBO_12W",  "neighbor_limit": 12, "sleep_sec": 0.0,   "pocket_batch": 12},
-        8:  {"mode": "ACTIVE_BOOST_8W", "neighbor_limit": 10, "sleep_sec": 0.005, "pocket_batch": 10},
-        4:  {"mode": "ACTIVE_FLOOR_4W", "neighbor_limit": 8,  "sleep_sec": 0.01,  "pocket_batch": 8},
+        16: {"mode": "IDLE_HYPER_16W",  "neighbor_limit": 14, "sleep_sec": 0.0, "pocket_batch": 16, "steps_mult": 6},
+        12: {"mode": "IDLE_TURBO_12W",  "neighbor_limit": 12, "sleep_sec": 0.0, "pocket_batch": 12, "steps_mult": 6},
+        8:  {"mode": "ACTIVE_BOOST_8W", "neighbor_limit": 12, "sleep_sec": 0.0, "pocket_batch": 12, "steps_mult": 6},
+        4:  {"mode": "ACTIVE_FLOOR_4W", "neighbor_limit": 10, "sleep_sec": 0.0, "pocket_batch": 8,  "steps_mult": 4},
     }
 
     def __init__(self):
-        self.current_workers = 8
+        self.current_workers = 12
         self.in_contention_recovery = False
         self.baseline_ms_per_edge = 36.0
         self.recent_ms_per_edge = []
@@ -160,7 +160,7 @@ class AdaptiveLatencyGovernor:
         self.minute_bucket_ms_per_edge = []
         self.minute_bucket_step_ms = []
         self.last_minute_eval_ts = time.monotonic()
-        self.last_reason = "Initial Boot -> 8W Active Boost (4W Minimum Floor)"
+        self.last_reason = "Initial Boot -> 12W High-Throughput Boost (4W Minimum Floor)"
 
     def record_wave_metrics(self, wave_wall_s: float, wave_edges: int, avg_step_ms: float, wave_steps: int = 12):
         # Normalize edge-latency per node step using Dense Closest-First yield (8–12 edges/step)
@@ -205,7 +205,7 @@ class AdaptiveLatencyGovernor:
             hour_now = datetime.datetime.now().hour
             is_overnight = (hour_now >= 23 or hour_now < 8)
             is_idle = (idle_sec >= self.IDLE_THRESHOLD_SEC) or is_overnight
-            max_allowed_workers = 16 if is_idle else 8
+            max_allowed_workers = 16 if is_idle else 12
 
             rolling_mpe = (
                 sum(self.recent_ms_per_edge) / len(self.recent_ms_per_edge)
@@ -225,18 +225,18 @@ class AdaptiveLatencyGovernor:
                 and rolling_step_ms >= self.CONTENTION_STEP_MS_FLOOR
             )
 
-            # 1. When user starts using the workstation, cap at 8W (or 4W if already at 4W)
-            if not is_idle and self.current_workers > 8:
-                self.current_workers = 8
+            # 1. When user starts using the workstation, cap at 12W (or 8W/4W if already lower)
+            if not is_idle and self.current_workers > 12:
+                self.current_workers = 12
                 self.last_reason = (
                     f"User Active (idle {idle_sec:.0f}s < {self.IDLE_THRESHOLD_SEC:.0f}s) "
-                    f"-> Downshifted from 16W/12W to 8W Active Boost"
+                    f"-> Downshifted from 16W to 12W High-Throughput Boost"
                 )
 
-            # 2. Graceful contention step-down (16W -> 8W -> 4W, never below 4W floor)
+            # 2. Graceful contention step-down (16W -> 12W -> 8W -> 4W, never below 4W floor)
             if is_competing and self.current_workers > self.MIN_WORKERS:
                 prev_w = self.current_workers
-                self.current_workers = 8 if self.current_workers > 8 else 4
+                self.current_workers = 12 if self.current_workers > 12 else (8 if self.current_workers > 8 else 4)
                 self.in_contention_recovery = True
                 self.last_minute_eval_ts = now_ts
                 self.minute_bucket_ms_per_edge.clear()
@@ -273,9 +273,9 @@ class AdaptiveLatencyGovernor:
                     if self.current_workers <= 4:
                         self.current_workers = 8
                     elif self.current_workers == 8:
-                        self.current_workers = 12 if is_idle else 8
+                        self.current_workers = 12
                     elif self.current_workers == 12:
-                        self.current_workers = 16 if is_idle else 8
+                        self.current_workers = 16 if is_idle else 12
 
                     if self.current_workers >= max_allowed_workers:
                         self.in_contention_recovery = False
@@ -286,7 +286,7 @@ class AdaptiveLatencyGovernor:
                     )
                 elif min_mpe > contention_threshold and self.current_workers > self.MIN_WORKERS:
                     prev_w = self.current_workers
-                    self.current_workers = 8 if self.current_workers > 8 else 4
+                    self.current_workers = 12 if self.current_workers > 12 else (8 if self.current_workers > 8 else 4)
                     self.in_contention_recovery = True
                     self.last_reason = (
                         f"1-Min Observation Contention ({min_mpe:.1f} ms/edge) "
@@ -308,6 +308,7 @@ class AdaptiveLatencyGovernor:
             "neighbor_limit": spec["neighbor_limit"],
             "sleep_sec": spec["sleep_sec"],
             "pocket_batch": spec["pocket_batch"],
+            "steps_mult": spec.get("steps_mult", 6),
             "idle_sec": idle_sec,
             "load_1m": load_1m,
             "ms_per_edge": rolling_mpe_out,
@@ -1178,6 +1179,8 @@ def retro_feed_open_puzzle_frontier_nodes(conn, max_seeds: int = 12, target_puzz
                                 OR (pt.missing_role = 'M3_Sink' AND (h.name ILIKE ANY(ARRAY['%%ligase%%','%%reductase%%','%%dehydrogenase%%','%%decarboxylase%%','%%mutase%%','%%synthase%%','%%transaminase%%','%%PFL%%','%%DUF%%','%%Uncharacterized%%'])))
                                 OR (pt.missing_role = 'M4_Beacon' AND (length(h.sequence) <= 290 OR h.name ILIKE ANY(ARRAY['%%regulator%%','%%sensor%%','%%ArsR%%','%%MarR%%','%%HTH%%','%%repressor%%','%%integrase%%','%%PhoU%%','%%TrkA%%','%%DUF%%','%%Uncharacterized%%'])))
                             ) DESC,
+                            -- High-Ki Product-Release Policy: prioritize high-entropy exit loops (>=4.05 bits) on M2_Scissor and M3_Sink
+                            (pt.missing_role IN ('M2_Scissor', 'M3_Sink') AND shannon_entropy(h.sequence) >= 4.05) DESC,
                             h.dist ASC
                         LIMIT %s
                     ) cand ON TRUE
@@ -1278,7 +1281,8 @@ def seed_unexpanded_proteome_islands(conn, target_nodes: int = 48) -> list[tuple
 def claim_dense_frontier_batch(conn, target_nodes: int = 48) -> list[tuple]:
     """
     Dense Closest-First Frontier Claim Heuristic (Multi-Pass Ring Aware):
-    1. Scans the closest `Pending` edges (`ORDER BY vector_distance ASC, id ASC`).
+    1. Scans the closest `Pending` edges (`ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC`)
+       using direct B-tree index scans on `idx_orphan_disc_puzzle_pending` and `idx_orphan_disc_pending`.
     2. Sweeps any `Pending` edges whose `orphan_id` has ALREADY been expanded to the current
        ring target (`out_degree > _MAX_OUT_DEGREE`) straight to `status = 'Explored'` so workers
        never waste HNSW cycles re-expanding them in the same pass.
@@ -1297,15 +1301,15 @@ def claim_dense_frontier_batch(conn, target_nodes: int = 48) -> list[tuple]:
                     FROM orphan_discoveries
                     WHERE status = 'Pending'
                       AND family_name LIKE 'Puzzle Retro-Feed (%%'
-                    ORDER BY vector_distance ASC, id ASC
-                    LIMIT 24
+                    ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
+                    LIMIT 36
                 )
                 UNION ALL
                 (
                     SELECT id, family_name, orphan_id, orphan_organism, vector_distance, confidence_score
                     FROM orphan_discoveries
                     WHERE status = 'Pending'
-                    ORDER BY vector_distance ASC, id ASC
+                    ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
                     LIMIT %s
                 )
             ),
@@ -1360,7 +1364,7 @@ def claim_dense_frontier_batch(conn, target_nodes: int = 48) -> list[tuple]:
             )
             SELECT orphan_id, family_name, orphan_organism, min_dist, in_degree_window
             FROM fresh_candidates;
-        """, (max(target_nodes * 3, 64), _MAX_OUT_DEGREE, target_nodes))
+        """, (max(target_nodes * 5, 160), _MAX_OUT_DEGREE, target_nodes))
         rows = cur.fetchall()
         conn.commit()
         return rows
@@ -1503,8 +1507,12 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
         except Exception:
             pass
     admin_conn = psycopg.connect(DB_URI, autocommit=True)
-    claim_conn = psycopg.connect(DB_URI)
     with admin_conn.cursor() as cur:
+        cur.execute("SELECT pg_try_advisory_lock(28818001);")
+        if not cur.fetchone()[0]:
+            print("[Swarm Governor] Another swarm_discovery.py instance already holds advisory lock 28818001. Exiting duplicate instance.")
+            admin_conn.close()
+            sys.exit(0)
         ensure_swarm_indexes(cur)
         pass_ring, max_out_deg, seed_uid, bf_id = load_swarm_checkpoint(cur)
         cur.execute("UPDATE orphan_discoveries SET status = 'Pending' WHERE status = 'Exploring';")
@@ -1513,6 +1521,7 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
         cur.execute("ANALYZE orphan_discoveries;")
         cur.execute("SELECT COUNT(*) FROM orphan_discoveries WHERE status = 'Pending';")
         initial_pending = cur.fetchone()[0]
+    claim_conn = psycopg.connect(DB_URI)
 
     print("================================================================================")
     print("pg_bio Dense Closest-First Swarm Governor (4W Floor -> 8W -> 12W -> 16W Hyper-Turbo)")
@@ -1562,8 +1571,9 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
         """)
         tot_graph, tot_rf, tot_tpp, last_max_id = cur.fetchone()
 
-    # Persistent connection pool for up to 16 parallel workers
+    # Persistent connection pool and thread pool for up to 16 parallel workers
     worker_conns = [psycopg.connect(DB_URI) for _ in range(16)]
+    worker_pool = ThreadPoolExecutor(max_workers=16)
 
     try:
         while True:
@@ -1571,6 +1581,7 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
             n_workers = prof["workers"]
             n_limit = prof["neighbor_limit"]
             sleep_s = prof["sleep_sec"]
+            steps_mult = prof.get("steps_mult", 6)
 
             if prof["mode"] != last_mode:
                 print(
@@ -1579,7 +1590,7 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                 )
                 last_mode = prof["mode"]
 
-            steps_per_wave = n_workers * 3
+            steps_per_wave = n_workers * steps_mult
             wave_t0 = time.perf_counter()
             latencies = []
             wave_edges = 0
@@ -1591,7 +1602,7 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                 retro_nodes = retro_feed_open_puzzle_frontier_nodes(claim_conn, max_seeds=min(6, steps_per_wave // 3))
                 if retro_nodes:
                     nodes.extend(retro_nodes)
-            for _ in range(6):
+            for _ in range(3):
                 if len(nodes) >= steps_per_wave:
                     break
                 more = claim_dense_frontier_batch(claim_conn, target_nodes=steps_per_wave - len(nodes))
@@ -1635,12 +1646,11 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                         time.sleep(sleep_s)
                 return local_lats, local_edges
 
-            with ThreadPoolExecutor(max_workers=n_workers) as ex:
-                futures = [ex.submit(_run_worker_chain, i) for i in range(n_workers)]
-                for fut in as_completed(futures):
-                    l_list, e_cnt = fut.result()
-                    latencies.extend(l_list)
-                    wave_edges += e_cnt
+            futures = [worker_pool.submit(_run_worker_chain, i) for i in range(n_workers)]
+            for fut in as_completed(futures):
+                l_list, e_cnt = fut.result()
+                latencies.extend(l_list)
+                wave_edges += e_cnt
 
             # Incrementally score newly discovered 3D RangeFinder pairs & Microprotein TPP Knockout Cascades
             with admin_conn.cursor() as cur:
@@ -1727,6 +1737,10 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                         "🚀 [Swarm Code Watcher] `swarm_discovery.py` modified -> "
                         "Gracefully closing DB pool and re-executing swarm daemon (`os.execv`)..."
                     )
+                    try:
+                        worker_pool.shutdown(wait=False)
+                    except Exception:
+                        pass
                     for c in worker_conns:
                         try:
                             c.close()
@@ -1753,6 +1767,10 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
             if max_cycles > 0 and cycle >= max_cycles:
                 break
     finally:
+        try:
+            worker_pool.shutdown(wait=False)
+        except Exception:
+            pass
         for c in worker_conns:
             try:
                 c.close()
