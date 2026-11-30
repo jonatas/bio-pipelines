@@ -4323,8 +4323,8 @@ def api_meta_provenance():
         {
             "metric": "Indexed Extremophile & Reference Proteins",
             "value": f"{n_proteins:,}",
-            "definition": "Total 3D AlphaFold / PDB structures with 320-D ESM-2 vectors & 10 Å RangeFinder GiST pockets",
-            "tooltip": "Every protein row stores its full 3D coordinate block, 320-D ESM-2 embedding, and 16-byte FastScan quantized pocket intervals.",
+            "definition": "Total 3D AlphaFold / PDB structures with 1280-D ESM-2 vectors & 10 Å RangeFinder GiST pockets",
+            "tooltip": "Every protein row stores its full 3D coordinate block, 1280-D ESM-2 embedding, and 16-byte FastScan quantized pocket intervals.",
             "source": "SELECT COUNT(*) FROM proteins WHERE pdb_text IS NOT NULL;",
         },
         {
