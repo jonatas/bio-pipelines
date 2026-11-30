@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+title: "bio-pipelines: Declarative In-Database Bioprocess Compiler, RK4 Cascade Digital Twin, and Pareto Swarm Explorer"
+message: "If you use bio-pipelines in your research, please cite it using the metadata from this file."
+type: software
+authors:
+  - given-names: "Jônatas Davi"
+    family-names: "Paganini"
+    website: "https://ideia.me"
+repository-code: "https://github.com/jonatas/bio-pipelines"
+url: "https://github.com/jonatas/bio-pipelines"
+license: PostgreSQL
+keywords:
+  - bioinformatics
+  - systems-biology
+  - protein-engineering
+  - bioprocess
+  - postgresql
+  - pg-bio
+  - digital-twin
+  - pareto-optimization
+abstract: >-
+  bio-pipelines is a declarative in-database bioprocess compiler, 4th-order
+  Runge-Kutta (RK4) cascade digital twin, and Pareto swarm discovery platform
+  powered by pg_bio and PostgreSQL 18.
