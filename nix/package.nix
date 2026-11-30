@@ -80,6 +80,10 @@ stdenvNoCC.mkDerivation {
   meta = {
     description = "Bioprocess compiler and web UI on pg_bio and PostgreSQL 18";
     homepage = "https://github.com/jonatas/bio-pipelines";
+    license = with lib.licenses; [
+      postgresql
+      cc-by-40
+    ];
     mainProgram = "bio-pipelines";
     platforms = lib.platforms.unix;
   };
