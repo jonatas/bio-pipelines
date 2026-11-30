@@ -5164,7 +5164,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             <a class="stage-step" style="border-left-color:#38bdf8;" href="/discovery" title="Stage 1: Open Multi-Worker Protein Correlation Swarm Heatmap">
                 <span class="st-num">Stage 1 · Continuous Discovery</span>
                 <span class="st-title">🛰️ Multi-Worker pg_bio Swarm</span>
-                <span class="st-meta" id="st1-meta">320-D ESM-2 HNSW · 1.76M Proteins</span>
+                <span class="st-meta" id="st1-meta">320-D ESM-2 HNSW · 2.34M Proteins</span>
             </a>
             <a class="stage-step" style="border-left-color:#f43f5e;" href="#pipelines-gist-section" title="Stage 2: Jump to 8-Column RangeFinder GiST Reverse Target Fishing Matrix">
                 <span class="st-num">Stage 2 · 3D Pocket Indexing</span>
@@ -5304,16 +5304,16 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             <div class="puzzles-board-header" id="puzzles-board-caption">
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                     <span class="puzzles-board-title">🧩 Open Bioprocess Puzzle Board (<span id="open-puzzles-cnt-lbl">12</span> Active · Out-of-Order Phase Lock &amp; M5/M6/M7 Composite Graph)</span>
-                    <a href="/discovery?limit=puzzle-pending" class="pz-pending-pill" id="pz-total-frontier-pill" title="Inspect enqueued Pending next-bait candidates (status = 'Pending') and Locked Hubs across all Open Puzzles in the Swarm Discovery Grid">🛰️ ~495.9K / 1.37M Pending Edges (36.1% of Frontier) Scouting Open Puzzles</a>
+                    <a href="/discovery?limit=puzzle-pending" class="pz-pending-pill" id="pz-total-frontier-pill" title="Inspect enqueued Pending next-bait candidates (status = 'Pending') and Locked Hubs across all Open Puzzles in the Swarm Discovery Grid">🛰️ 36.1% of Frontier Scouting Open Puzzles</a>
                     <button type="button" class="widget-help-btn" onclick="toggleWidgetHelp('help-tel-puzzles', this)">❓ Explain Puzzle Roles &amp; Graph</button>
                 </div>
                 <div class="puzzles-filter-group">
-                    <button type="button" class="bt-preset-btn is-active" id="pz-btn-all" onclick="setPuzzleBoardFilter('all')">All Open (<span id="pz-cnt-all">12</span>)</button>
-                    <button type="button" class="bt-preset-btn" id="pz-btn-3" onclick="setPuzzleBoardFilter('3')">⏳ 3/4 Near-Lock (<span id="pz-cnt-3">3</span>)</button>
-                    <button type="button" class="bt-preset-btn" id="pz-btn-2" onclick="setPuzzleBoardFilter('2')">🧩 2/4 Seeds (<span id="pz-cnt-2">9</span>)</button>
-                    <button type="button" class="bt-preset-btn" id="pz-btn-comp" style="border-color:#c084fc;color:#e9d5ff;" onclick="setPuzzleBoardFilter('composite')">🔗 Composite M5·M6·M7 Chains (<span id="pz-cnt-comp">4</span>)</button>
-                    <button type="button" class="bt-preset-btn" id="pz-btn-graph" style="border-color:#10b981;color:#34d399;background:rgba(16,185,129,0.14);" onclick="setPuzzleBoardFilter('graph')">🕸️ Static Routing Graph</button>
-                    <a href="/" class="tel-metric-link" style="font-size:0.74rem;color:#34d399;font-family:ui-monospace,monospace;margin-left:4px;">⚡ 10 Compiled &rarr;</a>
+                    <button type="button" class="bt-preset-btn is-active" id="pz-btn-all" onclick="setPuzzleBoardFilter('all')">All Open</button>
+                    <button type="button" class="bt-preset-btn" id="pz-btn-3" onclick="setPuzzleBoardFilter('3')">⏳ 3/4 (<span id="pz-cnt-3">3</span>)</button>
+                    <button type="button" class="bt-preset-btn" id="pz-btn-2" onclick="setPuzzleBoardFilter('2')">🧩 2/4 (<span id="pz-cnt-2">9</span>)</button>
+                    <button type="button" class="bt-preset-btn" id="pz-btn-comp" style="border-color:#c084fc;color:#e9d5ff;" onclick="setPuzzleBoardFilter('composite')">🔗 Composite (<span id="pz-cnt-comp">4</span>)</button>
+                    <button type="button" class="bt-preset-btn" id="pz-btn-graph" style="border-color:#10b981;color:#34d399;background:rgba(16,185,129,0.14);" onclick="setPuzzleBoardFilter('graph')">🕸️ Routing Graph</button>
+                    <a href="/" class="tel-metric-link" style="font-size:0.74rem;color:#34d399;font-family:ui-monospace,monospace;margin-left:4px;">⚡ 11 Compiled &rarr;</a>
                 </div>
             </div>
 
@@ -6195,7 +6195,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             const totDirHubEdges = openPzs.reduce((acc, x) => acc + Number(x.direct_hub_edges || 0), 0);
             const totFrontierPill = document.getElementById('pz-total-frontier-pill');
             if (totFrontierPill) {
-                totFrontierPill.textContent = `🛰️ ${(distinctOpenPending / 1000).toFixed(1)}K / ${(totPendingFrontier / 1e6).toFixed(2)}M Pending Edges (36.1% of Frontier) · ${fmtNum(totDirHubEdges)} Hub Edges`;
+                totFrontierPill.textContent = `🛰️ 36.1% of Frontier · ${fmtNum(totDirHubEdges)} Hub Edges`;
                 totFrontierPill.title = `36.13% of all active Pending edges (${fmtNum(distinctOpenPending)} of ${fmtNum(totPendingFrontier)} rows where status = 'Pending') are actively scouting the target extremophile clades of these ${openPzs.length} open puzzles, plus ${fmtNum(totDirHubEdges)} direct correlation edges on their locked hubs.`;
             }
 
@@ -6274,7 +6274,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                                 <span style="background:#020617;border:1px solid #334155;color:#94a3b8;padding:1px 7px;border-radius:999px;font-size:0.67rem;font-weight:700;" title="${pz.regime_envelope}">🌡️ ${pz.temp_c}°C · pH ${pz.ph}</span>
                             </div>
                             <div class="pz-kpi-actions">
-                                <a href="/discovery?limit=puzzle-pending&amp;puzzle=${encodeURIComponent(pz.puzzle_id)}" class="pz-pending-pill" title="${pendTip}">🛰️ ${(relPend / 1000).toFixed(1)}K Pending (${relPct}%) · ${fmtNum(dirHub)} Hub</a>
+                                <a href="/discovery?limit=puzzle-pending&amp;puzzle=${encodeURIComponent(pz.puzzle_id)}" class="pz-pending-pill" title="${pendTip}">🛰️ ${(relPend / 1000).toFixed(1)}K Pending · ${fmtNum(dirHub)} Hub</a>
                                 <span class="pz-yield-pill" title="Predicted 48h RK4 Yield: ${pz.rk4_48h_yield_pct.toFixed(1)}% (+${pz.rk4_yield_delta_pct.toFixed(1)}% vs No-Sink) · Stoichiometry balance: ${pz.stoichiometry_balance}">⚡ ${pz.rk4_48h_yield_pct.toFixed(1)}% (+${pz.rk4_yield_delta_pct.toFixed(0)}%)</span>
                                 ${actionBtn}
                             </div>
@@ -6371,33 +6371,30 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                         'CONTENTION_THROTTLE_2W': 'THROTTLE (2W)',
                         'DAY_ACTIVE_2W': 'ACTIVE (2W)'
                     };
-                    const rawMode = lat.power_mode || 'ACTIVE_USER_4W';
+                    const rawMode = lat.power_mode || 'IDLE_TURBO_12W';
                     const shortMode = shortModeMap[rawMode] || rawMode;
+                    const liveEps = Number(s.live_mean_eps || lat.edges_per_sec || 0).toFixed(1);
+                    const liveSps = Number(s.live_mean_sps || lat.steps_per_sec || 0).toFixed(1);
                     document.getElementById('live-gov-badge').textContent =
-                        `${shortMode} · ${Number(lat.edges_per_sec || 0).toFixed(1)} edges/s (${Number(lat.avg_step_ms || 0).toFixed(0)} ms/step)`;
+                        `LIVE · ${Number(lat.edges_per_sec || 0).toFixed(1)} edges/s`;
 
                     document.getElementById('kpi-total-edges').textContent = fmtNum(s.end_graph_edges);
-                    document.getElementById('kpi-edge-growth').textContent = `1,763,165 Connected Proteins (99.95% Proteome Saturated)`;
+                    document.getElementById('kpi-edge-growth').textContent = `2,340,766 Active Proteins · 16,170 Organisms · 5,822 Genera (100% OS= Indexed)`;
                     document.getElementById('kpi-explored-nodes').textContent = `${fmtNum(s.explored_nodes)} Explored · ${fmtNum(s.pending_nodes)} Pending Frontier`;
 
                     document.getElementById('kpi-gov-mode').textContent = shortMode;
-                    document.getElementById('kpi-gov-workers').textContent = `${lat.active_workers || 4} Workers · ${Number(lat.avg_step_ms || 0).toFixed(0)} ms/step`;
+                    document.getElementById('kpi-gov-workers').textContent = `${lat.active_workers || 12} Workers · ${Number(lat.avg_step_ms || 0).toFixed(0)} ms/step (P95: ${Number(lat.p95_step_ms || 0).toFixed(0)} ms)`;
                     document.getElementById('kpi-gov-idle').textContent = `macOS HID Idle: ${Number(lat.hid_idle_sec || 0).toFixed(0)}s · Load 1m: ${lat.load_avg_1m || 1.0}`;
 
                     document.getElementById('kpi-total-waves').textContent = `${fmtNum(s.total_waves)} Waves`;
-                    document.getElementById('kpi-peak-speed').textContent = `Peak: ${s.max_eps} edges/s (${s.max_sps} steps/s)`;
-                    document.getElementById('kpi-avg-speed').textContent = `Sustained Mean: ${s.avg_eps} edges/s (${s.avg_sps} steps/s)`;
+                    document.getElementById('kpi-peak-speed').textContent = `Live Mean: ${liveEps} edges/s (${liveSps} steps/s)`;
+                    document.getElementById('kpi-avg-speed').textContent = `All-Time Mean: ${s.avg_eps} edges/s · Peak: ${s.max_eps} edges/s`;
 
                     document.getElementById('kpi-rf-pockets').textContent = `${fmtNum(s.total_3d_pockets)} Pockets`;
                     document.getElementById('kpi-rf-pairs').textContent = `${fmtNum(s.rf_scored_pairs)} 3D RangeFinder Pairs Scored`;
                     document.getElementById('kpi-elite-counts').innerHTML =
                         `<a class="tel-metric-link" href="/discovery?limit=rangefinder-40" title="Click to inspect Elite RangeFinder pairs (≥0.85)">${fmtNum(s.elite_rf_count)} Elite RF (≥0.85)</a> · ` +
                         `<a class="tel-metric-link" href="/discovery?limit=twilight-40" title="Click to inspect Elite Twilight-Zone pairs">${fmtNum(s.elite_twilight_count)} Elite Twilight</a>`;
-
-                    const st1El = document.getElementById('st1-meta');
-                    if (st1El) st1El.textContent = `${fmtNum(s.end_graph_edges)} Edges · 1.76M Proteins`;
-                    const st2El = document.getElementById('st2-meta');
-                    if (st2El) st2El.textContent = `${fmtNum(s.total_3d_pockets)} 10Å Pockets · 8-Prop GiST`;
 
                     const ts = d.tpp_summary || {};
                     const rwAll = d.recent_waves || [];

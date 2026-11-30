@@ -367,6 +367,11 @@ def ensure_swarm_indexes(cur):
         WHERE status IN ('Pending', 'Exploring');
     """)
     cur.execute("""
+        CREATE INDEX IF NOT EXISTS idx_orphan_disc_exploring
+        ON orphan_discoveries (id)
+        WHERE status = 'Exploring';
+    """)
+    cur.execute("""
         CREATE INDEX IF NOT EXISTS idx_orphan_disc_null_twilight
         ON orphan_discoveries (vector_distance ASC, id ASC)
         WHERE twilight_score IS NULL;
@@ -1525,9 +1530,17 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
         cur.execute("UPDATE orphan_discoveries SET status = 'Pending' WHERE status = 'Exploring';")
         if cur.rowcount > 0:
             print(f"[Swarm Governor] Recovered {cur.rowcount} stranded 'Exploring' nodes back to 'Pending'.")
-        cur.execute("ANALYZE orphan_discoveries;")
-        cur.execute("SELECT COUNT(*) FROM orphan_discoveries WHERE status = 'Pending';")
-        initial_pending = cur.fetchone()[0]
+        cur.execute("""
+            SELECT COALESCE((
+                SELECT (c.reltuples * (s.most_common_freqs::text::real[])[array_position(s.most_common_vals::text::text[], 'Pending')])::bigint
+                FROM pg_stats s, pg_class c
+                WHERE s.tablename = 'orphan_discoveries' AND s.attname = 'status' AND c.relname = 'orphan_discoveries'
+            ), 1500000);
+        """)
+        initial_pending = int(cur.fetchone()[0] or 0)
+        if initial_pending == 0:
+            cur.execute("SELECT 1 FROM orphan_discoveries WHERE status = 'Pending' LIMIT 1;")
+            initial_pending = 1 if cur.fetchone() else 0
     claim_conn = psycopg.connect(DB_URI)
 
     print("================================================================================")
