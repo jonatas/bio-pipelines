@@ -801,22 +801,70 @@ def expand_3d_pocket_ranges_batch(cur, batch_size: int = 12, min_edge_id: int = 
                     po.mw_min, po.mw_max, po.logp_min, po.logp_max, po.hbd_min, po.hbd_max, po.hba_min, po.hba_max,
                     po.tpsa_min, po.tpsa_max, po.rot_min, po.rot_max, po.arom_min, po.arom_max, po.fsp3_min, po.fsp3_max
                 ))::numeric, 4),
+                rf_substrate_match = CASE
+                    WHEN s.mw IS NOT NULL THEN (
+                        (po.mw_range @> s.mw::numeric) AND
+                        (po.logp_range @> s.logp::numeric) AND
+                        (po.hbd_range @> s.hbd::numeric) AND
+                        (po.hba_range @> s.hba::numeric) AND
+                        (po.tpsa_range @> s.tpsa::numeric) AND
+                        (po.rot_range @> s.rotatable_bonds::numeric) AND
+                        (po.arom_range @> s.aromatic_rings::numeric) AND
+                        (po.fsp3_range @> s.fsp3::numeric)
+                    )
+                    ELSE NULL
+                END,
+                rf_substrate_props_matched = CASE
+                    WHEN s.mw IS NOT NULL THEN (
+                        (CASE WHEN po.mw_range @> s.mw::numeric THEN 1 ELSE 0 END) +
+                        (CASE WHEN po.logp_range @> s.logp::numeric THEN 1 ELSE 0 END) +
+                        (CASE WHEN po.hbd_range @> s.hbd::numeric THEN 1 ELSE 0 END) +
+                        (CASE WHEN po.hba_range @> s.hba::numeric THEN 1 ELSE 0 END) +
+                        (CASE WHEN po.tpsa_range @> s.tpsa::numeric THEN 1 ELSE 0 END) +
+                        (CASE WHEN po.rot_range @> s.rotatable_bonds::numeric THEN 1 ELSE 0 END) +
+                        (CASE WHEN po.arom_range @> s.aromatic_rings::numeric THEN 1 ELSE 0 END) +
+                        (CASE WHEN po.fsp3_range @> s.fsp3::numeric THEN 1 ELSE 0 END)
+                    )
+                    ELSE NULL
+                END,
                 rf_arom_prob = ROUND(po.aromatic_probability::numeric, 4),
-                rf_score = ROUND((
-                    0.75 * pocket_iou_8prop_raw(
-                        pb.mw_min, pb.mw_max, pb.logp_min, pb.logp_max, pb.hbd_min, pb.hbd_max, pb.hba_min, pb.hba_max,
-                        pb.tpsa_min, pb.tpsa_max, pb.rot_min, pb.rot_max, pb.arom_min, pb.arom_max, pb.fsp3_min, pb.fsp3_max,
-                        po.mw_min, po.mw_max, po.logp_min, po.logp_max, po.hbd_min, po.hbd_max, po.hba_min, po.hba_max,
-                        po.tpsa_min, po.tpsa_max, po.rot_min, po.rot_max, po.arom_min, po.arom_max, po.fsp3_min, po.fsp3_max
-                    ) +
-                    0.25 * COALESCE(od.confidence_score, GREATEST(0.0, 1.0 - od.vector_distance))
-                )::numeric, 4)
-            FROM swarm_pocket_ranges pb, swarm_pocket_ranges po
+                rf_score = CASE
+                    WHEN s.mw IS NOT NULL THEN ROUND((
+                        0.50 * pocket_iou_8prop_raw(
+                            pb.mw_min, pb.mw_max, pb.logp_min, pb.logp_max, pb.hbd_min, pb.hbd_max, pb.hba_min, pb.hba_max,
+                            pb.tpsa_min, pb.tpsa_max, pb.rot_min, pb.rot_max, pb.arom_min, pb.arom_max, pb.fsp3_min, pb.fsp3_max,
+                            po.mw_min, po.mw_max, po.logp_min, po.logp_max, po.hbd_min, po.hbd_max, po.hba_min, po.hba_max,
+                            po.tpsa_min, po.tpsa_max, po.rot_min, po.rot_max, po.arom_min, po.arom_max, po.fsp3_min, po.fsp3_max
+                        ) +
+                        0.30 * ((
+                            (CASE WHEN po.mw_range @> s.mw::numeric THEN 1 ELSE 0 END) +
+                            (CASE WHEN po.logp_range @> s.logp::numeric THEN 1 ELSE 0 END) +
+                            (CASE WHEN po.hbd_range @> s.hbd::numeric THEN 1 ELSE 0 END) +
+                            (CASE WHEN po.hba_range @> s.hba::numeric THEN 1 ELSE 0 END) +
+                            (CASE WHEN po.tpsa_range @> s.tpsa::numeric THEN 1 ELSE 0 END) +
+                            (CASE WHEN po.rot_range @> s.rotatable_bonds::numeric THEN 1 ELSE 0 END) +
+                            (CASE WHEN po.arom_range @> s.aromatic_rings::numeric THEN 1 ELSE 0 END) +
+                            (CASE WHEN po.fsp3_range @> s.fsp3::numeric THEN 1 ELSE 0 END)
+                        ) / 8.0) +
+                        0.20 * COALESCE(od.confidence_score, GREATEST(0.0, 1.0 - od.vector_distance))
+                    )::numeric, 4)
+                    ELSE ROUND((
+                        0.75 * pocket_iou_8prop_raw(
+                            pb.mw_min, pb.mw_max, pb.logp_min, pb.logp_max, pb.hbd_min, pb.hbd_max, pb.hba_min, pb.hba_max,
+                            pb.tpsa_min, pb.tpsa_max, pb.rot_min, pb.rot_max, pb.arom_min, pb.arom_max, pb.fsp3_min, pb.fsp3_max,
+                            po.mw_min, po.mw_max, po.logp_min, po.logp_max, po.hbd_min, po.hbd_max, po.hba_min, po.hba_max,
+                            po.tpsa_min, po.tpsa_max, po.rot_min, po.rot_max, po.arom_min, po.arom_max, po.fsp3_min, po.fsp3_max
+                        ) +
+                        0.25 * COALESCE(od.confidence_score, GREATEST(0.0, 1.0 - od.vector_distance))
+                    )::numeric, 4)
+                END
+            FROM swarm_pocket_ranges pb
+            JOIN swarm_pocket_ranges po ON po.uniprot_id = %s
+            LEFT JOIN swarm_enzyme_substrates s ON LOWER(s.family_name) = LOWER(%s)
             WHERE pb.uniprot_id = %s
-              AND po.uniprot_id = %s
               AND ((od.bait_id = %s AND od.orphan_id = %s) OR (od.bait_id = %s AND od.orphan_id = %s))
               AND od.rf_score IS NULL;
-        """, (b_id, o_id, b_id, o_id, o_id, b_id))
+        """, (o_id, fam, b_id, b_id, o_id, o_id, b_id))
         rf_scored += cur.rowcount
 
     # Score newly inserted 3D pairs in orphan_discoveries where both proteins have real 3D pockets
