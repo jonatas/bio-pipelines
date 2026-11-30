@@ -74,9 +74,10 @@ def run_validation_suite():
         top = swarm["top_pairs"][0]
         p = swarm["preset"]
         eff_boost = top["effective_boost"]
+        eff_ki = top.get("effective_ki", p["ki"])
 
         # 2. Fetch /api/rk4 for the #1 pair and verify exact match with leaderboard yield + mass conservation
-        qs = f"pipeline={pid}&kcat1={p['kcat1']}&km1={p['km1']}&kcat2={p['kcat2']}&ki={p['ki']}&boost={eff_boost}"
+        qs = f"pipeline={pid}&kcat1={p['kcat1']}&km1={p['km1']}&kcat2={p['kcat2']}&ki={eff_ki}&boost={eff_boost}"
         rk4 = json.loads(urllib.request.urlopen(f"{BASE_URL}/api/rk4?{qs}").read().decode())
 
         assert abs(top["yield_pct"] - rk4["sink_48h_pct"]) < 1e-6, (

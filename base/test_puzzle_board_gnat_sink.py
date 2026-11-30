@@ -19,7 +19,7 @@ def cur():
     conn = psycopg.connect(DB_URL)
     try:
         with conn.cursor() as c:
-            c.execute("TRUNCATE bio_annotation_evolution")
+            c.execute("CREATE TEMP TABLE bio_annotation_evolution (LIKE public.bio_annotation_evolution INCLUDING ALL)")
             yield c
     finally:
         conn.rollback()

@@ -50,7 +50,8 @@ def cur():
 
 
 def remove_evidence(cur):
-    cur.execute("TRUNCATE bio_annotation_evolution, proteins CASCADE")
+    cur.execute("CREATE TEMP TABLE bio_annotation_evolution (LIKE public.bio_annotation_evolution INCLUDING ALL)")
+    cur.execute("CREATE TEMP TABLE proteins (LIKE public.proteins INCLUDING ALL)")
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=REASON)
