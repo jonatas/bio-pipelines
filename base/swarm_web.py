@@ -465,6 +465,10 @@ def compute_effective_ki(
 def load_or_fallback_pdb(uniprot_id: str, role: str) -> str:
     candidates = [
         os.path.join(MODELS_DIR, f"AF-{uniprot_id}-F1-model_v4.pdb"),
+        # The network path below asks for v6 before v4, so a models
+        # directory holding the current release should be read rather than
+        # refetched.
+        os.path.join(MODELS_DIR, f"AF-{uniprot_id}-F1-model_v6.pdb"),
         os.path.join(MODELS_DIR, f"{uniprot_id}.pdb"),
         os.path.join(STRUCTURES_DIR, f"{uniprot_id}.pdb"),
     ]

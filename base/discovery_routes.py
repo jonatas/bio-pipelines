@@ -2729,8 +2729,27 @@ def ensure_comparison_cache_table():
 
 ensure_comparison_cache_table()
 
+def model_path(uniprot_id, version="v4"):
+    """The mirrored model for this accession, whichever release is on disk.
+
+    The filename is built with -model_v4 while fetch_pdb_string asks the
+    network for v6 first, so a models directory holding the current release
+    has files this lookup cannot see and refetches one at a time. Prefer the
+    name as built, then the same accession in the newer release, and fall
+    back to the built name so the download path below is unchanged.
+    """
+    path = f"{MODELS_DIR}/AF-{uniprot_id}-F1-model_{version}.pdb"
+    if os.path.exists(path):
+        return path
+    for other in ("v6", "v4"):
+        alt = f"{MODELS_DIR}/AF-{uniprot_id}-F1-model_{other}.pdb"
+        if other != version and os.path.exists(alt):
+            return alt
+    return path
+
+
 def fetch_pdb_string(uniprot_id):
-    path = f"{MODELS_DIR}/AF-{uniprot_id}-F1-model_v4.pdb"
+    path = model_path(uniprot_id)
     if os.path.exists(path):
         with open(path, 'r') as f:
             content = f.read()
@@ -11480,7 +11499,7 @@ def api_compound_3d(hub_id):
     models_dir = MODELS_DIR
     aligned_dir = os.path.join(models_dir, 'aligned')
 
-    hub_pdb_path = os.path.join(models_dir, f'AF-{hub_id}-F1-model_v4.pdb')
+    hub_pdb_path = model_path(hub_id)
     if rows and rows[0][2] and os.path.exists(rows[0][2]):
         hub_pdb_path = rows[0][2]
 

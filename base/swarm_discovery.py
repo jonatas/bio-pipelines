@@ -667,7 +667,14 @@ def _ensure_3d_pocket_indexed(cur, uid: str) -> int:
     if cur.fetchone():
         return 0
 
+    # v4 is the name this builds while the loop below asks the network for
+    # v6 first, so a mirrored v6 model would be fetched again rather than
+    # read. Whichever of the two is on disk is the one to read.
     pdb_path = f"{MODELS_DIR}/AF-{uid}-F1-model_v4.pdb"
+    if not os.path.exists(pdb_path):
+        v6_path = f"{MODELS_DIR}/AF-{uid}-F1-model_v6.pdb"
+        if os.path.exists(v6_path):
+            pdb_path = v6_path
     pdb_str = None
     if os.path.exists(pdb_path):
         try:
