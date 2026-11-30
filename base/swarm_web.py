@@ -18,7 +18,13 @@ MODELS_DIR = os.path.abspath(os.path.expanduser(
     os.getenv("BIO_PIPELINES_MODELS_DIR")
     or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "structures", "models")
 ))
-STRUCTURES_DIR = os.path.join(REPO_ROOT, "structures")
+# Written at runtime -- load_or_fallback_pdb caches a fetched structure
+# here -- so an installation whose source tree is read-only needs it
+# elsewhere, the same way MODELS_DIR above can be moved.
+STRUCTURES_DIR = os.path.abspath(os.path.expanduser(
+    os.getenv("BIO_PIPELINES_STRUCTURES_DIR")
+    or os.path.join(REPO_ROOT, "structures")
+))
 
 PIPELINE_PRESETS = {
     "ptfe-to-bioceramic": {
