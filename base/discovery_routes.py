@@ -1,4 +1,5 @@
 import os
+import tempfile
 import json
 import urllib.request
 import urllib.error
@@ -2951,8 +2952,24 @@ def fetch_uniprot_domains_cached(uid, fallback_name=""):
                 domains.append(f"TM Helix ({s}-{e})")
         UNIPROT_META_CACHE[uid] = {"organism": organism, "domains": domains[:6]}
         try:
-            with open(UNIPROT_CACHE_PATH, "w") as _uf:
-                json.dump(UNIPROT_META_CACHE, _uf)
+            # Written on every cache miss, so two requests can be inside
+            # this block at once: opening the real file with "w" truncates
+            # it first, and the loser of the race leaves a file that is
+            # either interleaved or half a document. The reader at import
+            # time then raises and the whole cache is lost. A temporary
+            # file in the same directory and one rename makes the
+            # replacement atomic, so a concurrent write or a crash costs
+            # the newest entry rather than the file.
+            _dir = os.path.dirname(UNIPROT_CACHE_PATH) or "."
+            os.makedirs(_dir, exist_ok=True)
+            _fd, _tmp = tempfile.mkstemp(dir=_dir, prefix=".uniprot_meta_cache.")
+            try:
+                with os.fdopen(_fd, "w") as _uf:
+                    json.dump(UNIPROT_META_CACHE, _uf)
+                os.replace(_tmp, UNIPROT_CACHE_PATH)
+            except Exception:
+                os.unlink(_tmp)
+                raise
         except Exception:
             pass
     except Exception:
