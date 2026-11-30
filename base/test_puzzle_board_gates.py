@@ -50,8 +50,7 @@ def cur():
 
 
 def remove_evidence(cur):
-    cur.execute("TRUNCATE bio_annotation_evolution")
-    cur.execute("DELETE FROM proteins")
+    cur.execute("TRUNCATE bio_annotation_evolution, proteins CASCADE")
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=REASON)
