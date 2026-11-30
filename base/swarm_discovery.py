@@ -846,21 +846,31 @@ def expand_3d_pocket_ranges_batch(cur, batch_size: int = 12, min_edge_id: int = 
                             (CASE WHEN po.arom_range @> s.aromatic_rings::numeric THEN 1 ELSE 0 END) +
                             (CASE WHEN po.fsp3_range @> s.fsp3::numeric THEN 1 ELSE 0 END)
                         ) / 8.0) +
-                        0.20 * COALESCE(od.confidence_score, GREATEST(0.0, 1.0 - od.vector_distance))
+                        0.15 * COALESCE(od.confidence_score, GREATEST(0.0, 1.0 - od.vector_distance)) +
+                        0.05 * (CASE WHEN pb.mcsa_id IS NOT NULL AND (pb.mcsa_id = po.mcsa_id OR pb.mcsa_metal_cofactor = po.mcsa_metal_cofactor) THEN 1.0 ELSE 0.5 END)
                     )::numeric, 4)
                     ELSE ROUND((
-                        0.75 * pocket_iou_8prop_raw(
+                        0.72 * pocket_iou_8prop_raw(
                             pb.mw_min, pb.mw_max, pb.logp_min, pb.logp_max, pb.hbd_min, pb.hbd_max, pb.hba_min, pb.hba_max,
                             pb.tpsa_min, pb.tpsa_max, pb.rot_min, pb.rot_max, pb.arom_min, pb.arom_max, pb.fsp3_min, pb.fsp3_max,
                             po.mw_min, po.mw_max, po.logp_min, po.logp_max, po.hbd_min, po.hbd_max, po.hba_min, po.hba_max,
                             po.tpsa_min, po.tpsa_max, po.rot_min, po.rot_max, po.arom_min, po.arom_max, po.fsp3_min, po.fsp3_max
                         ) +
-                        0.25 * COALESCE(od.confidence_score, GREATEST(0.0, 1.0 - od.vector_distance))
+                        0.23 * COALESCE(od.confidence_score, GREATEST(0.0, 1.0 - od.vector_distance)) +
+                        0.05 * (CASE WHEN pb.mcsa_id IS NOT NULL AND (pb.mcsa_id = po.mcsa_id OR pb.mcsa_metal_cofactor = po.mcsa_metal_cofactor) THEN 1.0 ELSE 0.5 END)
                     )::numeric, 4)
                 END
             FROM swarm_pocket_ranges pb
             JOIN swarm_pocket_ranges po ON po.uniprot_id = %s
-            LEFT JOIN swarm_enzyme_substrates s ON LOWER(s.family_name) = LOWER(%s)
+            LEFT JOIN LATERAL (
+                SELECT s0.*
+                FROM swarm_enzyme_substrates s0
+                ORDER BY
+                    (LOWER(s0.family_name) = LOWER(%s)) DESC,
+                    (s0.l2_centroid IS NOT NULL AND s0.l2_centroid = po.l2_centroid) DESC,
+                    ABS(COALESCE(s0.mw, 250.0) - ((po.mw_min + po.mw_max) / 2.0)) ASC
+                LIMIT 1
+            ) s ON TRUE
             WHERE pb.uniprot_id = %s
               AND ((od.bait_id = %s AND od.orphan_id = %s) OR (od.bait_id = %s AND od.orphan_id = %s))
               AND od.rf_score IS NULL;
@@ -941,22 +951,32 @@ def expand_3d_pocket_ranges_batch(cur, batch_size: int = 12, min_edge_id: int = 
                         (CASE WHEN po.arom_range @> s.aromatic_rings::numeric THEN 1 ELSE 0 END) +
                         (CASE WHEN po.fsp3_range @> s.fsp3::numeric THEN 1 ELSE 0 END)
                     ) / 8.0) +
-                    0.20 * COALESCE(t.confidence_score, GREATEST(0.0, 1.0 - t.vector_distance))
+                    0.15 * COALESCE(t.confidence_score, GREATEST(0.0, 1.0 - t.vector_distance)) +
+                    0.05 * (CASE WHEN pb.mcsa_id IS NOT NULL AND (pb.mcsa_id = po.mcsa_id OR pb.mcsa_metal_cofactor = po.mcsa_metal_cofactor) THEN 1.0 ELSE 0.5 END)
                 )::numeric, 4)
                 ELSE ROUND((
-                    0.75 * pocket_iou_8prop_raw(
+                    0.72 * pocket_iou_8prop_raw(
                         pb.mw_min, pb.mw_max, pb.logp_min, pb.logp_max, pb.hbd_min, pb.hbd_max, pb.hba_min, pb.hba_max,
                         pb.tpsa_min, pb.tpsa_max, pb.rot_min, pb.rot_max, pb.arom_min, pb.arom_max, pb.fsp3_min, pb.fsp3_max,
                         po.mw_min, po.mw_max, po.logp_min, po.logp_max, po.hbd_min, po.hbd_max, po.hba_min, po.hba_max,
                         po.tpsa_min, po.tpsa_max, po.rot_min, po.rot_max, po.arom_min, po.arom_max, po.fsp3_min, po.fsp3_max
                     ) +
-                    0.25 * COALESCE(t.confidence_score, GREATEST(0.0, 1.0 - t.vector_distance))
+                    0.23 * COALESCE(t.confidence_score, GREATEST(0.0, 1.0 - t.vector_distance)) +
+                    0.05 * (CASE WHEN pb.mcsa_id IS NOT NULL AND (pb.mcsa_id = po.mcsa_id OR pb.mcsa_metal_cofactor = po.mcsa_metal_cofactor) THEN 1.0 ELSE 0.5 END)
                 )::numeric, 4)
             END
         FROM targets t
         JOIN swarm_pocket_ranges pb ON pb.uniprot_id = t.bait_id
         JOIN swarm_pocket_ranges po ON po.uniprot_id = t.orphan_id
-        LEFT JOIN swarm_enzyme_substrates s ON LOWER(s.family_name) = LOWER(t.family_name)
+        LEFT JOIN LATERAL (
+            SELECT s0.*
+            FROM swarm_enzyme_substrates s0
+            ORDER BY
+                (LOWER(s0.family_name) = LOWER(t.family_name)) DESC,
+                (s0.l2_centroid IS NOT NULL AND s0.l2_centroid = po.l2_centroid) DESC,
+                ABS(COALESCE(s0.mw, 250.0) - ((po.mw_min + po.mw_max) / 2.0)) ASC
+            LIMIT 1
+        ) s ON TRUE
         WHERE od.id = t.id;
     """, (min_edge_id, batch_size * 25))
     rf_scored += cur.rowcount
@@ -1232,12 +1252,18 @@ def retro_feed_open_puzzle_frontier_nodes(conn, max_seeds: int = 12, target_puzz
                             LIMIT 100
                         ) h
                         ORDER BY
-                            (split_part(split_part(h.name, 'OS=', 2), ' ', 1) = pt.target_genus) DESC,
                             (
-                                (pt.missing_role = 'M1_Anchor' AND (length(h.sequence) <= 190 OR h.name ILIKE ANY(ARRAY['%%membrane%%','%%ferredoxin%%','%%carrier%%','%%PUA%%','%%lipoprotein%%','%%DUF%%','%%Uncharacterized%%'])))
-                                OR (pt.missing_role = 'M2_Scissor' AND length(h.sequence) BETWEEN 160 AND 650)
-                                OR (pt.missing_role = 'M3_Sink' AND (h.name ILIKE ANY(ARRAY['%%ligase%%','%%reductase%%','%%dehydrogenase%%','%%decarboxylase%%','%%mutase%%','%%synthase%%','%%transaminase%%','%%PFL%%','%%DUF%%','%%Uncharacterized%%'])))
-                                OR (pt.missing_role = 'M4_Beacon' AND (length(h.sequence) <= 290 OR h.name ILIKE ANY(ARRAY['%%regulator%%','%%sensor%%','%%ArsR%%','%%MarR%%','%%HTH%%','%%repressor%%','%%integrase%%','%%PhoU%%','%%TrkA%%','%%DUF%%','%%Uncharacterized%%'])))
+                                split_part(split_part(h.name, 'OS=', 2), ' ', 1) = pt.target_genus
+                                OR (pt.puzzle_id LIKE '%%bioleaching%%' AND split_part(split_part(h.name, 'OS=', 2), ' ', 1) IN ('Metallosphaera','Acidianus','Sulfurisphaera','Acidithiobacillus','Leptospirillum','Sulfobacillus','Alicyclobacillus'))
+                                OR (pt.puzzle_id LIKE '%%pfas%%' AND split_part(split_part(h.name, 'OS=', 2), ' ', 1) IN ('Halalkalicoccus','Haloferax','Ideonella','Rhodococcus','Pseudomonas','Burkholderia','Thermotoga','Aquifex'))
+                                OR ((pt.puzzle_id LIKE '%%soda-lake%%' OR pt.puzzle_id LIKE '%%saltern%%' OR pt.puzzle_id LIKE '%%brine%%') AND split_part(split_part(h.name, 'OS=', 2), ' ', 1) IN ('Natrialba','Natronorubrum','Haloarcula','Halopiger','Haloferax','Salinibacter','Halomonas','Natranaerobius'))
+                                OR (pt.puzzle_id LIKE '%%nitrite%%' AND split_part(split_part(h.name, 'OS=', 2), ' ', 1) IN ('Haloferax','Natronomonas','Halomonas','Deinococcus','Thermus'))
+                            ) DESC,
+                            (
+                                (pt.missing_role = 'M1_Anchor' AND (length(h.sequence) <= 190 OR h.name ILIKE ANY(ARRAY['%%membrane%%','%%ferredoxin%%','%%carrier%%','%%PUA%%','%%lipoprotein%%','%%rusticyanin%%','%%sulfocyanin%%','%%cytochrome%%','%%DUF%%','%%Uncharacterized%%'])))
+                                OR (pt.missing_role = 'M2_Scissor' AND (length(h.sequence) BETWEEN 160 AND 650 OR h.name ILIKE ANY(ARRAY['%%dehalogenase%%','%%hydrolase%%','%%esterase%%','%%PETase%%'])))
+                                OR (pt.missing_role = 'M3_Sink' AND (h.name ILIKE ANY(ARRAY['%%ligase%%','%%reductase%%','%%dehydrogenase%%','%%decarboxylase%%','%%mutase%%','%%synthase%%','%%transaminase%%','%%acetyltransferase%%','%%GNAT%%','%%DUF5816%%','%%PFL%%','%%DUF%%','%%Uncharacterized%%'])))
+                                OR (pt.missing_role = 'M4_Beacon' AND (length(h.sequence) <= 290 OR h.name ILIKE ANY(ARRAY['%%regulator%%','%%sensor%%','%%ArsR%%','%%MarR%%','%%NsrR%%','%%HTH%%','%%repressor%%','%%integrase%%','%%PhoU%%','%%TrkA%%','%%DUF%%','%%Uncharacterized%%'])))
                             ) DESC,
                             -- High-Ki Product-Release Policy: prioritize high-entropy exit loops (>=4.05 bits) on M2_Scissor and M3_Sink
                             (pt.missing_role IN ('M2_Scissor', 'M3_Sink') AND shannon_entropy(h.sequence) >= 4.05) DESC,

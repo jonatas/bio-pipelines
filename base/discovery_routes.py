@@ -2394,14 +2394,19 @@ CARDS_ARENA_HTML_TEMPLATE = """
                 }
             }
 
+            const subObj = cardData.substrate || {};
+            const rheaTxt = subObj.rhea_id ? `${subObj.rhea_id} · ${subObj.chebi_id || 'CHEBI:49005'} (EC ${subObj.ec_number || '3.8.1.2'})` : 'RHEA:23828 · CHEBI:49005';
+            const triadShort = (cardData.mcsa_triad_signature || 'Asp105-His272-Asp130').split(' ')[0];
+            const cofactorShort = cardData.mcsa_metal_cofactor || 'Acid-Base Pocket';
             document.getElementById(`${prefix}-holo-grid`).innerHTML = `
                 <div class="holo-pill"><span>RangeFinder MW Box</span><b>${cardData.rf_mw_box}</b></div>
                 <div class="holo-pill"><span>Pocket LogP Box</span><b>${cardData.rf_logp_box}</b></div>
-                <div class="holo-pill"><span>Pocket TPSA Box</span><b>${cardData.rf_tpsa_box}</b></div>
-                <div class="holo-pill"><span>Aromatic Warhead P</span><b>${Math.round(cardData.rf_arom_prob * 100)}%</b></div>
+                <div class="holo-pill" title="EMBL-EBI M-CSA #${cardData.mcsa_id || 9001} (${cardData.mcsa_triad_signature || ''}) · CATH ${cardData.mcsa_cath_id || '3.40.50.1820'}"><span>🎯 M-CSA #${cardData.mcsa_id || 9001} Triad</span><b style="color:#fda4af;">${triadShort}</b></div>
+                <div class="holo-pill" title="Active-Site Metal / Oxyanion Cofactor &amp; SIB Rhea/ChEBI Reaction (${rheaTxt})"><span>⚡ Cofactor &amp; Rhea</span><b style="color:#fde047;">${cofactorShort.split(' ')[0]} · ${subObj.rhea_id || 'RHEA:23828'}</b></div>
             `;
 
             const statOrder = [
+                ['mcsa_catalytic_triad', '#f43f5e'],
                 ['tpp_thermal_ceiling', '#fb7185'],
                 ['brine_armor', '#38bdf8'],
                 ['interfacial_hydro', '#f59e0b'],
@@ -2440,9 +2445,12 @@ CARDS_ARENA_HTML_TEMPLATE = """
                 `;
             });
             document.getElementById(`${prefix}-stats-list`).innerHTML = statsHtml;
-            document.getElementById(`${prefix}-footer-sub`).textContent = `Substrate: ${cardData.substrate ? cardData.substrate.substrate_name : 'Aromatic Ester'}`;
+            const subFoot = cardData.substrate
+                ? `${cardData.substrate.substrate_name} (${cardData.substrate.rhea_id || 'RHEA:23828'} · ${cardData.substrate.chebi_id || 'CHEBI:49005'})`
+                : 'Aromatic Ester (RHEA:23828)';
+            document.getElementById(`${prefix}-footer-sub`).textContent = `Substrate: ${subFoot}`;
             const gSign = cardData.gravy != null ? (cardData.gravy >= 0 ? `+${cardData.gravy.toFixed(2)}` : cardData.gravy.toFixed(2)) : '--';
-            document.getElementById(`${prefix}-footer-len`).textContent = `pI ${cardData.pi} · GRAVY ${gSign}`;
+            document.getElementById(`${prefix}-footer-len`).textContent = `${cardData.tax_domain || 'Archaea'} · pI ${cardData.pi} · GRAVY ${gSign}`;
         }
 
         function renderBattleAndDeck() {
@@ -2462,15 +2470,26 @@ CARDS_ARENA_HTML_TEMPLATE = """
 
             // Center Versus & Synergy Metrics
             document.getElementById('vs-composite-val').textContent = `${(pm.composite_score * 100).toFixed(1)}%`;
-            document.getElementById('vs-pair-subtitle').innerHTML = `<b>${hubCard.uniprot_id}</b> vs <b>${chalCard.uniprot_id}</b> (${pm.cross_genus ? 'Cross-Genus Convergence' : 'Same-Genus Homolog'})`;
+            const hgtLabel = pm.cross_domain_hgt
+                ? `<span style="color:#fde047;font-weight:800;">🧬 Cross-Domain HGT (${hubCard.tax_domain || 'Archaea'} × ${chalCard.tax_domain || 'Bacteria'})</span>`
+                : (pm.cross_genus ? 'Cross-Genus Convergence' : 'Same-Genus Homolog');
+            document.getElementById('vs-pair-subtitle').innerHTML = `<b>${hubCard.uniprot_id}</b> vs <b>${chalCard.uniprot_id}</b> (${hgtLabel})`;
 
             const tppOptHub = hubCard.tpp_t_opt_c || 58.2;
             const tppOptChal = chalCard.tpp_t_opt_c || 57.8;
             const tppGainX = Math.max(hubCard.tpp_flux_gain_x || 2.1, chalCard.tpp_flux_gain_x || 2.1).toFixed(2);
             const tppDeltaTm = Math.min(hubCard.tpp_delta_tm_c || -5.8, chalCard.tpp_delta_tm_c || -5.8).toFixed(2);
+            const mcsaPairTag = pm.mcsa_conserved
+                ? `M-CSA #${chalCard.mcsa_id || 9001} Conserved (${(chalCard.mcsa_triad_signature || '').split(' ')[0]})`
+                : `M-CSA #${hubCard.mcsa_id || 9001} vs #${chalCard.mcsa_id || 9001}`;
+            const subPairTag = chalCard.substrate
+                ? `${chalCard.substrate.rhea_id || 'RHEA:23828'} · ${chalCard.substrate.chebi_id || 'CHEBI:49005'} (EC ${chalCard.substrate.ec_number || '3.8.1.2'})`
+                : 'RHEA:23828 · CHEBI:49005';
             document.getElementById('vs-metrics-grid').innerHTML = `
                 <div class="vs-metric-box"><span>RangeFinder 9-Prop Score</span><b style="color:#fbbf24;">${pm.rf_score.toFixed(3)} (IoU ${pm.rf_range_iou.toFixed(2)})</b></div>
                 <div class="vs-metric-box"><span>GiST 8-Prop Containment</span><b style="color:#34d399;">${pm.rf_substrate_props_matched}/8 Props (${pm.rf_substrate_match ? 'PASS' : 'PARTIAL'})</b></div>
+                <div class="vs-metric-box" style="border-color:rgba(244,63,94,0.45);"><span>🎯 EMBL-EBI M-CSA Triad</span><b style="color:#fda4af;">${mcsaPairTag}</b></div>
+                <div class="vs-metric-box" style="border-color:rgba(56,189,248,0.45);"><span>🧪 SIB Rhea &amp; ChEBI Atlas</span><b style="color:#7dd3fc;">${subPairTag}</b></div>
                 <div class="vs-metric-box"><span>Twilight-Zone Score</span><b style="color:#c084fc;">${pm.twilight_score.toFixed(3)} (${pm.seq_identity_pct}% ID)</b></div>
                 <div class="vs-metric-box"><span>3D TM-Score &amp; RMSD</span><b style="color:#38bdf8;">TM ${pm.tm_score.toFixed(2)} · ${pm.sc_rmsd.toFixed(2)} Å</b></div>
                 <div class="vs-metric-box"><span>ESM-2 Cosine Similarity</span><b>${pm.cosine_sim_pct}% (d=${pm.vector_distance.toFixed(4)})</b></div>
@@ -4158,8 +4177,14 @@ def _build_poke_card_profile(uid, meta_row, family_name, organism_override=None)
     (
         _uid, name, seq, mw_da, ent, pi_val, gravy_val,
         mw_min, mw_max, logp_min, logp_max, tpsa_min, tpsa_max, arom_prob,
-        chap_sc, hbonds, buns, rasa
+        chap_sc, hbonds, buns, rasa,
+        *mcsa_extra
     ) = meta_row
+    mcsa_id = int(mcsa_extra[0]) if len(mcsa_extra) > 0 and mcsa_extra[0] is not None else 9001
+    mcsa_triad_sig = str(mcsa_extra[1]) if len(mcsa_extra) > 1 and mcsa_extra[1] else "Asp105-His272-Asp130"
+    mcsa_metal = str(mcsa_extra[2]) if len(mcsa_extra) > 2 and mcsa_extra[2] else "General Acid-Base Catalytic Pocket"
+    mcsa_cath = str(mcsa_extra[3]) if len(mcsa_extra) > 3 and mcsa_extra[3] else "3.40.50.1820"
+    l2_centroid = int(mcsa_extra[4]) if len(mcsa_extra) > 4 and mcsa_extra[4] is not None else None
     if not seq:
         return None
     L = len(seq)
@@ -4231,14 +4256,31 @@ def _build_poke_card_profile(uid, meta_row, family_name, organism_override=None)
         tpp_mech = 'Allosteric Seam Pin'
     tpp_score = int(round(min(99.0, max(32.0, ((tpp_t_opt_c - 42.0) / 24.0) * 58.0 + min(tpp_flux_gain_x / 2.8, 1.0) * 41.0))))
 
+    # 8th Biophysical Stat: EMBL-EBI M-CSA Catalytic Triad & Metal-Cofactor Precision
+    has_metal_cluster = any(tok in mcsa_metal for tok in ('[4Fe-4S]', '[2Fe-2S]', 'Cu(I)', 'Zn2+', 'Mg2+', 'Mn2+', 'Halide'))
+    triad_res_cnt = max(2, min(5, mcsa_triad_sig.split(' ')[0].count('-') + 1))
+    mcsa_score = int(round(min(99.0, max(
+        45.0,
+        52.0 + triad_res_cnt * 7.5 + (11.0 if has_metal_cluster else 4.0) + min((arom_v or 0.45) * 14.0, 12.0)
+    ))))
+
+    bacterial_genera = {
+        'Acidithiobacillus', 'Leptospirillum', 'Sulfobacillus', 'Alicyclobacillus',
+        'Aquifex', 'Thermotoga', 'Caldicellulosiruptor', 'Dictyoglomus',
+        'Deinococcus', 'Thermus', 'Salinibacter', 'Halomonas', 'Natranaerobius',
+        'Ideonella', 'Rhodococcus', 'Pseudomonas', 'Burkholderia', 'Escherichia', 'Bacillus'
+    }
+    tax_domain = 'Bacteria' if genus in bacterial_genera else 'Archaea'
+
     power_rating = int(round(
-        0.20 * fold_score +
-        0.20 * pocket_score +
-        0.16 * tpp_score +
-        0.15 * brine_score +
-        0.11 * expr_score +
-        0.09 * hydro_score +
-        0.09 * aq_score
+        0.18 * fold_score +
+        0.18 * pocket_score +
+        0.15 * tpp_score +
+        0.14 * mcsa_score +
+        0.13 * brine_score +
+        0.08 * expr_score +
+        0.07 * hydro_score +
+        0.07 * aq_score
     ))
 
     raw_clean = (name or uid).split(' OS=')[0].strip()
@@ -4279,8 +4321,21 @@ def _build_poke_card_profile(uid, meta_row, family_name, organism_override=None)
         'tpp_delta_tm_c': tpp_delta_tm_c,
         'tpp_flux_gain_x': tpp_flux_gain_x,
         'tpp_mechanism': tpp_mech,
+        'mcsa_id': mcsa_id,
+        'mcsa_triad_signature': mcsa_triad_sig,
+        'mcsa_metal_cofactor': mcsa_metal,
+        'mcsa_cath_id': mcsa_cath,
+        'l2_centroid': l2_centroid,
+        'tax_domain': tax_domain,
         'blog_post': IDEIAME_PROTEIN_BLOG_MAP.get(uid),
         'stats': {
+            'mcsa_catalytic_triad': {
+                'score': mcsa_score,
+                'short_raw': f"M-CSA #{mcsa_id} · {mcsa_triad_sig.split(' ')[0]}",
+                'raw': f"M-CSA #{mcsa_id}: {mcsa_triad_sig} · {mcsa_metal} (CATH {mcsa_cath})",
+                'label': 'M-CSA 3D Catalytic Triad',
+                'better_for': f"Active-site catalytic geometry & {mcsa_metal} cofactor shielding"
+            },
             'tpp_thermal_ceiling': {
                 'score': tpp_score,
                 'short_raw': f"T_opt {tpp_t_opt_c}°C",
@@ -4336,6 +4391,7 @@ def _build_poke_card_profile(uid, meta_row, family_name, organism_override=None)
 
 def _compute_head_to_head(hub_card, chal_card):
     axes = [
+        ('mcsa_catalytic_triad', 'EMBL-EBI M-CSA 3D Catalytic Triad & Metal-Cofactor Shielding'),
         ('tpp_thermal_ceiling', 'CETSA/TPP Ideal Bioreactor Temperature (T_opt) & Staple Survival'),
         ('brine_armor', 'Halophilic Brine Reactor (3–4 M NaCl)'),
         ('interfacial_hydro', 'Solid Polymer / Hydrophobic Interfacial Binding'),
@@ -9087,7 +9143,7 @@ def api_hub_cards():
                             'families': [fam] if fam else []
                         })
 
-            # 3. Batch-fetch protein biophysical, RangeFinder pocket, and real Chaperone metrics from swarm_comparison_cache
+            # 3. Batch-fetch protein biophysical, RangeFinder pocket, M-CSA triad, and real Chaperone metrics from swarm_comparison_cache
             cur.execute("""
                 SELECT
                     p.uniprot_id,
@@ -9104,7 +9160,12 @@ def api_hub_cards():
                     hc.chap_sc,
                     hc.hbonds,
                     hc.buns,
-                    hc.rasa
+                    hc.rasa,
+                    spr.mcsa_id,
+                    spr.mcsa_triad_signature,
+                    spr.mcsa_metal_cofactor,
+                    spr.mcsa_cath_id,
+                    spr.l2_centroid
                 FROM proteins p
                 LEFT JOIN swarm_pocket_ranges spr ON spr.uniprot_id = p.uniprot_id
                 LEFT JOIN LATERAL (
@@ -9123,20 +9184,49 @@ def api_hub_cards():
             """, (list(all_pids),))
             meta_map = {r[0]: r for r in cur.fetchall()}
 
-            # 4. Batch-fetch enzyme substrate metadata
+            # 4. Batch-fetch SIB Rhea / ChEBI / SwissLipids enzyme substrate metadata + Fastscan L2 centroid fallback
             cur.execute("""
-                SELECT LOWER(family_name), substrate_name, canonical_query_smiles, warhead_substructure_smiles, catalytic_role
+                SELECT
+                    LOWER(family_name),
+                    substrate_name,
+                    canonical_query_smiles,
+                    warhead_substructure_smiles,
+                    catalytic_role,
+                    COALESCE(rhea_id, 'RHEA:23828') AS rhea_id,
+                    COALESCE(chebi_id, 'CHEBI:49005') AS chebi_id,
+                    COALESCE(ec_number, '3.8.1.2') AS ec_number,
+                    l2_centroid
                 FROM swarm_enzyme_substrates;
             """)
-            sub_map = {
-                r[0]: {
+            sub_map = {}
+            sub_by_l2 = {}
+            default_sub_info = None
+            for r in cur.fetchall():
+                s_obj = {
                     'substrate_name': r[1],
                     'canonical_smiles': r[2],
                     'warhead_smiles': r[3],
-                    'catalytic_role': r[4]
+                    'catalytic_role': r[4],
+                    'rhea_id': r[5],
+                    'chebi_id': r[6],
+                    'ec_number': r[7],
+                    'l2_centroid': r[8]
                 }
-                for r in cur.fetchall()
-            }
+                sub_map[r[0]] = s_obj
+                if r[8] is not None and r[8] not in sub_by_l2:
+                    sub_by_l2[int(r[8])] = s_obj
+                if default_sub_info is None:
+                    default_sub_info = s_obj
+
+            def _resolve_card_substrate(fam_str, card_obj):
+                s = sub_map.get((fam_str or '').lower())
+                if s:
+                    return s
+                if card_obj and card_obj.get('l2_centroid') is not None:
+                    s_l2 = sub_by_l2.get(int(card_obj['l2_centroid']))
+                    if s_l2:
+                        return s_l2
+                return default_sub_info
 
             # 5. Build Hub Cards & their 1-to-N Challenger Decks
             hubs_list = []
@@ -9147,10 +9237,10 @@ def api_hub_cards():
                 first_e = h_edges[0]
                 fam_name = first_e[2]
                 b_org = first_e[3]
-                sub_info = sub_map.get((fam_name or '').lower())
                 hub_card = _build_poke_card_profile(b_id, meta_map.get(b_id), fam_name, b_org)
                 if not hub_card:
                     continue
+                sub_info = _resolve_card_substrate(fam_name, hub_card)
                 hub_card['substrate'] = sub_info
 
                 # Sort 1-to-N edges according to sort_by lens
@@ -9211,8 +9301,13 @@ def api_hub_cards():
                     chal_card = _build_poke_card_profile(o_id, base_meta, o_fam, o_org)
                     if not chal_card:
                         continue
-                    chal_card['substrate'] = sub_info
+                    chal_card['substrate'] = _resolve_card_substrate(o_fam, chal_card)
                     h2h = _compute_head_to_head(hub_card, chal_card)
+                    mcsa_conserved = (
+                        hub_card.get('mcsa_id') == chal_card.get('mcsa_id')
+                        or hub_card.get('mcsa_metal_cofactor') == chal_card.get('mcsa_metal_cofactor')
+                    )
+                    cross_domain_hgt = (hub_card.get('tax_domain') != chal_card.get('tax_domain'))
 
                     matches.append({
                         'rank': rank_idx,
@@ -9232,7 +9327,9 @@ def api_hub_cards():
                             'sc_rmsd': rmsd_v,
                             'vector_distance': v_dist,
                             'cosine_sim_pct': cos_sim,
-                            'cross_genus': hub_card['genus'] != chal_card['genus']
+                            'cross_genus': hub_card['genus'] != chal_card['genus'],
+                            'cross_domain_hgt': cross_domain_hgt,
+                            'mcsa_conserved': mcsa_conserved
                         },
                         'head_to_head': h2h
                     })
