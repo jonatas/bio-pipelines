@@ -1,3 +1,4 @@
+import gzip
 import os
 import json
 import urllib.request
@@ -2729,10 +2730,27 @@ def ensure_comparison_cache_table():
 
 ensure_comparison_cache_table()
 
+
+def open_structure(path, encoding="utf-8", errors="replace"):
+    """A text handle for a structure file, decompressing it if it is gzip.
+
+    The AlphaFold proteome tars hold .pdb.gz members, so a mirrored release
+    is either unpacked to four times the bytes it arrived as or unreadable
+    here. The layout is decided by the first two bytes rather than the
+    extension, so a file whose name disagrees with its contents is still
+    read correctly, and a plain file costs one two-byte read.
+    """
+    with open(path, "rb") as probe:
+        if probe.read(2) == b"\x1f\x8b":
+            return gzip.open(path, mode="rt", encoding=encoding, errors=errors)
+    return open(path, mode="r", encoding=encoding, errors=errors)
+
 def fetch_pdb_string(uniprot_id):
     path = f"{MODELS_DIR}/AF-{uniprot_id}-F1-model_v4.pdb"
+    if not os.path.exists(path) and os.path.exists(path + ".gz"):
+        path = path + ".gz"
     if os.path.exists(path):
-        with open(path, 'r') as f:
+        with open_structure(path) as f:
             content = f.read()
             if "ATOM" in content and "PARAMETRIC GLOBULAR FOLD" not in content:
                 return content, 200
