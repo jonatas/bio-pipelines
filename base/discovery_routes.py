@@ -562,7 +562,7 @@ FROM proteins p1, proteins p2 WHERE p1.uniprot_id = 'A0A1S8AT22' AND p2.uniprot_
                 </div>
                 <div class="intro-dual">
                     <div class="intro-sci"><b>For Biologists:</b> Protein-protein interfaces dock via two opposing forces: opposite electrostatic charges attract (positive Lys/Arg meets negative Asp/Glu), while hydrophobic patches self-associate to exclude water.</div>
-                    <div class="intro-dev"><b>For Engineers:</b> Partitions the 320-D embedding vector into two orthogonal subspaces—requiring negative cosine correlation on the first half (electrostatics) and positive cosine correlation on the second half (hydrophobicity).</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Partitions the 1280-D embedding vector into two orthogonal subspaces—requiring negative cosine correlation on the first half (electrostatics) and positive cosine correlation on the second half (hydrophobicity).</div>
                 </div>
                 <div class="wiki-grid">
                     <div class="wiki-box">
@@ -971,7 +971,7 @@ FROM simulate_defluorination_kinetics('HaloAlk_DeFl_1', 'FC(F)(F)C(=O)O', 310.15
                             </tr>
                         </thead>
                         <tbody>
-                            <tr style="border-bottom:1px solid #1e293b;"><td style="padding:7px; color:#34d399; font-weight:600;">1. Vector &amp; PPI</td><td style="padding:7px;"><code>get_esm_embedding(seq)</code>, <code>embedding_cosine_distance(a, b)</code>, <code>p1.embedding &lt;=&gt; p2.embedding</code>, <code>interface_complementarity(e1, e2)</code>, <code>sparse_cross_reactivity_score(m1, m2, len)</code></td><td style="padding:7px;">320-D protein embeddings, HNSW cosine nearest neighbors, electrostatic/hydrophobic interface split, and CSR cross-reactivity.</td></tr>
+                            <tr style="border-bottom:1px solid #1e293b;"><td style="padding:7px; color:#34d399; font-weight:600;">1. Vector &amp; PPI</td><td style="padding:7px;"><code>get_esm_embedding(seq)</code>, <code>embedding_cosine_distance(a, b)</code>, <code>p1.embedding &lt;=&gt; p2.embedding</code>, <code>interface_complementarity(e1, e2)</code>, <code>sparse_cross_reactivity_score(m1, m2, len)</code></td><td style="padding:7px;">1280-D protein embeddings, HNSW cosine nearest neighbors, electrostatic/hydrophobic interface split, and CSR cross-reactivity.</td></tr>
                             <tr style="border-bottom:1px solid #1e293b;"><td style="padding:7px; color:#38bdf8; font-weight:600;">2. Sequence &amp; Motifs</td><td style="padding:7px;"><code>smith_waterman_score(s1, s2, match, mis, gap)</code>, <code>sequence_alignment_score(s1, s2)</code>, <code>prosite_match(seq, pattern)</code></td><td style="padding:7px;">Exact local Smith-Waterman DP, BLOSUM62 evolutionary alignment, and native PROSITE motif regex compiler.</td></tr>
                             <tr style="border-bottom:1px solid #1e293b;"><td style="padding:7px; color:#fbbf24; font-weight:600;">3. 3D Kabsch &amp; Theozymes</td><td style="padding:7px;"><code>kabsch_rmsd(a, b)</code>, <code>bio_rmsd(a, b)</code>, <code>theozyme_rmsd(atoms, motif)</code>, <code>evaluate_globular_compactness(pdb)</code>, <code>dihedral_angle(a,b,c,d)</code>, <code>bio_angle(a,b,c)</code>, <code>bio_dihedral(a,b,c,d)</code>, <code>is_steric_clash(a,b,vdw)</code>, <code>strand_pairing_check(...)</code>, <code>has_coordinated_water_shell(...)</code></td><td style="padding:7px;">Kabsch SVD rigid-body alignment, active-site catalytic triad RMSD, globular Rg &amp; core packing, Ramachandran torsions, steric clashes, beta-sheet pairing, and water shells.</td></tr>
                             <tr style="border-bottom:1px solid #1e293b;"><td style="padding:7px; color:#4ade80; font-weight:600;">4. RosettaCommons Chaperone</td><td style="padding:7px;"><code>bio_rasa(pdb, 1.4)</code>, <code>bio_hbond_network(pdb, 3.5)</code>, <code>audit_hydrogen_bonds(pdb, 3.5, 1.0)</code>, <code>evaluate_chaperone_design(...)</code>, <code>evaluate_chaperone_block(...)</code>, <code>chaperone_lineage_hash(...)</code>, <code>chaperone_core_examples()</code>, <code>evaluate_chaperone_core_example(...)</code>, <code>evaluate_chaperone_core_example_block(...)</code>, <code>create_sparse_map(...)</code>, <code>get_top_interacting_residues(...)</code></td><td style="padding:7px;">64-point Shrake-Rupley SASA/RASA, CSR H-bond networks, BUNS (buried unsatisfied polars), self-consistency scRMSD, content-addressable lineage hashes, and all 8 Official Chaperone Core Examples.</td></tr>
@@ -5070,7 +5070,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             <div class="help-grid-cols">
                 <div class="help-item-box">
                     <b>🛰️ Total Correlation Graph &amp; Pending Frontier</b>
-                    <b>Explored Nodes</b> are proteins whose 320-D ESM-2 HNSW neighborhood has already been expanded. <b>Pending Frontier</b> rows (<code>status = 'Pending'</code>) are queued candidate edges waiting for the 16-worker swarm to compute Smith-Waterman, 3D Kabsch TM-score, RangeFinder pocket IoU, and TPP stability.
+                    <b>Explored Nodes</b> are proteins whose 1280-D ESM-2 HNSW neighborhood has already been expanded. <b>Pending Frontier</b> rows (<code>status = 'Pending'</code>) are queued candidate edges waiting for the 16-worker swarm to compute Smith-Waterman, 3D Kabsch TM-score, RangeFinder pocket IoU, and TPP stability.
                 </div>
                 <div class="help-item-box">
                     <b>⚡ Active Governor Regime (16W → 4W)</b>
@@ -5374,7 +5374,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                             <div class="help-grid-cols">
                                 <div class="help-item-box">
                                     <b>🌌 Twilight-Zone Score &amp; SW ID %</b>
-                                    <b>Smith-Waterman (SW ID %)</b> is exact local amino-acid sequence identity. In the <b>Twilight Zone (&lt;35% SW ID)</b>, traditional BLAST fails; a high <b>Twilight-Zone Score (&gt;0.80)</b> rewards pairs that diverge in sequence across extremophile genera while preserving 320-D ESM-2 vector proximity (low <code>d</code>).
+                                    <b>Smith-Waterman (SW ID %)</b> is exact local amino-acid sequence identity. In the <b>Twilight Zone (&lt;35% SW ID)</b>, traditional BLAST fails; a high <b>Twilight-Zone Score (&gt;0.80)</b> rewards pairs that diverge in sequence across extremophile genera while preserving 1280-D ESM-2 vector proximity (low <code>d</code>).
                                 </div>
                                 <div class="help-item-box">
                                     <b>🎯 RangeFinder 10Å IoU &amp; RF Score</b>

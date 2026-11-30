@@ -439,8 +439,8 @@ const WIKI_METRIC_GLOSSARY = {
         title: 'Vector & Tri-Peptide Cosine Distance',
         badge: 'Phase 1 · Vector HNSW',
         cat: 'vector', card: 'wiki-vector',
-        sci: 'Measures evolutionary and fold homology in 320-D embedding space even when sequence identity drops below 25%.',
-        dev: 'Cosine distance (1 - cos theta) over 320-D protein embeddings indexed via pgvector HNSW graphs (ef_search = 200).',
+        sci: 'Measures evolutionary and fold homology in 1280-D embedding space even when sequence identity drops below 25%.',
+        dev: 'Cosine distance (1 - cos theta) over 1280-D protein embeddings indexed via pgvector HNSW graphs (ef_search = 200).',
         formula: 'd_cos(A, B) = 1 - (A · B) / (||A|| * ||B||)'
     },
     'icomp_formula': {
@@ -448,7 +448,7 @@ const WIKI_METRIC_GLOSSARY = {
         badge: 'Phase 1 · Vector Subspaces',
         cat: 'vector', card: 'wiki-icomp',
         sci: 'Combines electrostatic charge attraction (opposite charges on binding faces) with hydrophobic patch self-association.',
-        dev: 'Splits the 320-D vector into E (dims 1..160) and H (dims 161..320), computing (-cos E + cos H + 2) / 4.',
+        dev: 'Splits the 1280-D vector into E (first half) and H (second half), computing (-cos E + cos H + 2) / 4.',
         formula: 'I_comp = (-cos(E_A, E_B) + cos(H_A, H_B) + 2) / 4'
     },
     'sw_score': {
@@ -829,7 +829,7 @@ const PHASE_PRESETS = {
         pills: ['esm_kmer_dist'],
         overlays: ['ov_identity', 'ov_plddt', 'ov_size'],
         mode: 'identity',
-        summary: 'Phase 1 (Vector & PPI Homology): Focuses on 320-D embedding cosine distance and electrostatic/hydrophobic interface complementarity (I_comp).'
+        summary: 'Phase 1 (Vector & PPI Homology): Focuses on 1280-D embedding cosine distance and electrostatic/hydrophobic interface complementarity (I_comp).'
     },
     'sequence': {
         label: 'Phase 2: Sequence & Twilight-Zone',
