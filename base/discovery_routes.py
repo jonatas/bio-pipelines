@@ -3832,6 +3832,17 @@ def _classify_element_type(organism, family_name, pi_val, gravy_val):
 
 IDEIAME_BLOG_POSTS = [
     {
+        'date': '2026-11-30',
+        'slug': 'allosteric-orthosteric-widest-path-pgal-cache-pg-bio',
+        'url': 'https://ideia.me/allosteric-orthosteric-widest-path-pgal-cache-pg-bio',
+        'title': 'Orthosterically-Conditioned Allosteric Contact-Graph Widest-Path Conductance (PGAL) & Thread-Local Zero-Copy Header Memoization in pg_bio',
+        'pair': ['A0ABD6AX71', 'M0AE48'],
+        'pipeline': 'cyanide-mine-tailings',
+        'arena_url': '/compare?node1=A0ABD6AX71&node2=M0AE48&preset=rangefinder',
+        'compare_url': '/compare?node1=A0ABD6AX71&node2=M0AE48&preset=rangefinder',
+        'cards_url': '/cards?hub=A0ABD6AX71&challenger=M0AE48',
+    },
+    {
         'date': '2026-11-29',
         'slug': 'metalmers-cshm-bvs-cgr-mahalanobis-ood-gate-pg-bio',
         'url': 'https://ideia.me/metalmers-cshm-bvs-cgr-mahalanobis-ood-gate-pg-bio',
