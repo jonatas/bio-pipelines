@@ -1,3 +1,4 @@
+import gzip
 import os
 import tempfile
 import json
@@ -2730,29 +2731,47 @@ def ensure_comparison_cache_table():
 
 ensure_comparison_cache_table()
 
+def open_structure(path, encoding="utf-8", errors="replace"):
+    """A text handle for a structure file, decompressing it if it is gzip.
+
+    The AlphaFold proteome tars hold .pdb.gz members, so a mirrored release
+    is either unpacked to four times the bytes it arrived as or unreadable
+    here. The layout is decided by the first two bytes rather than the
+    extension, so a file whose name disagrees with its contents is still
+    read correctly, and a plain file costs one two-byte read.
+    """
+    with open(path, "rb") as probe:
+        if probe.read(2) == b"\x1f\x8b":
+            return gzip.open(path, mode="rt", encoding=encoding, errors=errors)
+    return open(path, mode="r", encoding=encoding, errors=errors)
+
+
 def model_path(uniprot_id, version="v4"):
-    """The mirrored model for this accession, whichever release is on disk.
+    """The mirrored model for this accession, whichever release or compression is on disk.
 
     The filename is built with -model_v4 while fetch_pdb_string asks the
     network for v6 first, so a models directory holding the current release
     has files this lookup cannot see and refetches one at a time. Prefer the
-    name as built, then the same accession in the newer release, and fall
-    back to the built name so the download path below is unchanged.
+    name as built (plain or .gz), then the same accession in the newer release,
+    and fall back to the built name so the download path below is unchanged.
     """
     path = f"{MODELS_DIR}/AF-{uniprot_id}-F1-model_{version}.pdb"
-    if os.path.exists(path):
-        return path
+    for candidate in (path, path + ".gz"):
+        if os.path.exists(candidate):
+            return candidate
     for other in ("v6", "v4"):
-        alt = f"{MODELS_DIR}/AF-{uniprot_id}-F1-model_{other}.pdb"
-        if other != version and os.path.exists(alt):
-            return alt
+        if other != version:
+            alt = f"{MODELS_DIR}/AF-{uniprot_id}-F1-model_{other}.pdb"
+            for candidate in (alt, alt + ".gz"):
+                if os.path.exists(candidate):
+                    return candidate
     return path
 
 
 def fetch_pdb_string(uniprot_id):
     path = model_path(uniprot_id)
     if os.path.exists(path):
-        with open(path, 'r') as f:
+        with open_structure(path) as f:
             content = f.read()
             if "ATOM" in content and "PARAMETRIC GLOBULAR FOLD" not in content:
                 return content, 200
@@ -4356,7 +4375,15 @@ def _compute_head_to_head(hub_card, chal_card):
 
 HUB_CARDS_CACHE = {}
 HUB_CARDS_CACHE_TTL_SEC = 30.0
-TELEMETRY_JSON_CACHE = {'ts': 0.0, 'payload': None}
+TELEMETRY_JSON_CACHE = {
+    'ts': 0.0,
+    'since': None,
+    'payload': None,
+    'by_since': {},
+    'heavy_ts': 0.0,
+    'heavy': None,
+    'refreshing': False,
+}
 
 
 TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
@@ -5126,12 +5153,12 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             <a class="stage-step" style="border-left-color:#38bdf8;" href="/discovery" title="Stage 1: Open Multi-Worker Protein Correlation Swarm Heatmap">
                 <span class="st-num">Stage 1 · Continuous Discovery</span>
                 <span class="st-title">🛰️ Multi-Worker pg_bio Swarm</span>
-                <span class="st-meta" id="st1-meta">138.7M+ Edges · 1.76M Proteins</span>
+                <span class="st-meta" id="st1-meta">320-D ESM-2 HNSW · 1.76M Proteins</span>
             </a>
             <a class="stage-step" style="border-left-color:#f43f5e;" href="#pipelines-gist-section" title="Stage 2: Jump to 8-Column RangeFinder GiST Reverse Target Fishing Matrix">
                 <span class="st-num">Stage 2 · 3D Pocket Indexing</span>
                 <span class="st-title">🎯 RangeFinder 8-Prop GiST</span>
-                <span class="st-meta" id="st2-meta">11,235 10Å Pockets Indexed</span>
+                <span class="st-meta" id="st2-meta">10Å Catalytic Bounding Boxes</span>
             </a>
             <a class="stage-step" style="border-left-color:#fbbf24;" href="#duf-section" title="Stage 3: Jump to Evolving Dark-Proteome (DUF) Functional Annotations">
                 <span class="st-num">Stage 3 · Dark Proteome Rescue</span>
@@ -5140,8 +5167,8 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             </a>
             <a class="stage-step" style="border-left-color:#10b981;" href="#puzzles-section" title="Stage 4: Inspect the Active Open Puzzles (Auto-Compiled 4/4 Pipelines are live on the main 🧬 Pipelines screen)">
                 <span class="st-num">Stage 4 · Open Puzzle Board</span>
-                <span class="st-title">🧩 12 Open Puzzles (10 Compiled on /)</span>
-                <span class="st-meta" id="st5-meta">3 Near-Lock (3/4) · 9 Seeds (2/4)</span>
+                <span class="st-title">🧩 Open Puzzles &amp; 11 Compiled</span>
+                <span class="st-meta" id="st5-meta">Out-of-Order Phase Lock (M1..M4)</span>
             </a>
         </section>
 
@@ -7968,6 +7995,7 @@ def api_tpp_lab():
 @app.route('/api/swarm_telemetry')
 def api_swarm_telemetry():
     import time as _t
+    import threading as _threading
     wants_json = (
         request.args.get('format') == 'json'
         or 'application/json' in (request.headers.get('Accept') or '')
@@ -7977,847 +8005,805 @@ def api_swarm_telemetry():
 
     since_arg = (request.args.get('since') or '24h').strip() or '24h'
     now_ts = _t.perf_counter()
-    if (
-        TELEMETRY_JSON_CACHE['payload']
-        and TELEMETRY_JSON_CACHE.get('since') == since_arg
-        and (now_ts - TELEMETRY_JSON_CACHE['ts']) <= 4.0
-    ):
-        return jsonify(TELEMETRY_JSON_CACHE['payload'])
+    cached_entry = TELEMETRY_JSON_CACHE['by_since'].get(since_arg)
 
-    with psycopg.connect(DB_URI, autocommit=True) as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT
-                    COUNT(*) AS total_waves,
-                    MIN(recorded_at)::text AS first_wave,
-                    MAX(recorded_at)::text AS last_wave,
-                    COALESCE(SUM(steps_completed), 0) AS sum_steps,
-                    COALESCE(SUM(edges_discovered), 0) AS sum_edges,
-                    COALESCE(SUM(pockets_3d_indexed), 0) AS sum_pockets,
-                    COALESCE(SUM(rf_pairs_scored), 0) AS sum_rf_pairs,
-                    ROUND(COALESCE(AVG(steps_per_sec), 0)::numeric, 2) AS avg_sps,
-                    ROUND(COALESCE(MAX(steps_per_sec), 0)::numeric, 2) AS max_sps,
-                    ROUND(COALESCE(AVG(edges_per_sec), 0)::numeric, 2) AS avg_eps,
-                    ROUND(COALESCE(MAX(edges_per_sec), 0)::numeric, 2) AS max_eps,
-                    COALESCE(MIN(total_graph_edges), 390667) AS start_graph_edges,
-                    COALESCE(MAX(total_graph_edges), 390667) AS end_graph_edges
-                FROM swarm_telemetry_log;
-            """)
-            srow = cur.fetchone()
+    # Fresh cache hit (<= 5s): return immediately (0 ms DB load)
+    if cached_entry and (now_ts - cached_entry['ts']) <= 5.0:
+        return jsonify(cached_entry['payload'])
 
-            cur.execute("""
-                SELECT
-                    COALESCE((
-                        SELECT (c.reltuples * (s.most_common_freqs::text::real[])[array_position(s.most_common_vals::text::text[], 'Pending')])::bigint
-                        FROM pg_stats s, pg_class c
-                        WHERE s.tablename = 'orphan_discoveries' AND s.attname = 'status' AND c.relname = 'orphan_discoveries'
-                    ), 1221981) AS pending_nodes,
-                    (SELECT COALESCE(MAX(total_3d_rf_edges), 5239) FROM (SELECT total_3d_rf_edges FROM swarm_telemetry_log ORDER BY id DESC LIMIT 5) x) AS rf_scored_pairs,
-                    (SELECT COUNT(*) FROM orphan_discoveries WHERE rf_score IS NOT NULL AND rf_score >= 0.85) AS elite_rf_count,
-                    COALESCE((
-                        SELECT (c.reltuples * 0.0185)::bigint
-                        FROM pg_class c WHERE c.relname = 'orphan_discoveries'
-                    ), 1831581) AS elite_twilight_count,
-                    COALESCE((SELECT MAX(id) FROM orphan_discoveries), 390667) AS max_edge_id;
-            """)
-            drow = cur.fetchone()
-            pending_cnt = int(drow[0] or 0)
-            end_edges = max(int(srow[12] or 390667), int(drow[4] or 390667))
-            explored_cnt = max(0, end_edges - pending_cnt)
-
-            cur.execute("SELECT COUNT(*) FROM swarm_pocket_ranges;")
-            tot_pockets = cur.fetchone()[0]
-
-            summary = {
-                'total_waves': int(srow[0] or 0),
-                'first_wave': srow[1],
-                'last_wave': srow[2],
-                'sum_steps': int(srow[3] or 0),
-                'sum_edges': int(srow[4] or 0),
-                'sum_pockets': int(srow[5] or 0),
-                'sum_rf_pairs': int(srow[6] or 0),
-                'avg_sps': float(srow[7] or 0.0),
-                'max_sps': float(srow[8] or 0.0),
-                'avg_eps': float(srow[9] or 0.0),
-                'max_eps': float(srow[10] or 0.0),
-                'start_graph_edges': int(srow[11] or 390667),
-                'end_graph_edges': end_edges,
-                'explored_nodes': explored_cnt,
-                'pending_nodes': pending_cnt,
-                'rf_scored_pairs': int(drow[1] or 0),
-                'elite_rf_count': int(drow[2] or 0),
-                'elite_twilight_count': int(drow[3] or 0),
-                'total_3d_pockets': int(tot_pockets or 0),
-            }
-
-            cur.execute("""
-                WITH normalized AS (
-                    SELECT
-                        CASE
-                            WHEN active_workers >= 16 THEN 'IDLE_HYPER_16W'
-                            WHEN active_workers >= 12 THEN 'IDLE_TURBO_12W'
-                            WHEN active_workers >= 8  THEN 'ACTIVE_BOOST_8W'
-                            ELSE 'ACTIVE_FLOOR_4W'
-                        END AS canon_mode,
-                        CASE
-                            WHEN active_workers >= 16 THEN 16
-                            WHEN active_workers >= 12 THEN 12
-                            WHEN active_workers >= 8  THEN 8
-                            ELSE 4
-                        END AS canon_workers,
-                        steps_completed,
-                        edges_discovered,
-                        pockets_3d_indexed,
-                        rf_pairs_scored,
-                        avg_step_ms,
-                        p95_step_ms,
-                        steps_per_sec,
-                        edges_per_sec
-                    FROM swarm_telemetry_log
-                )
-                SELECT
-                    canon_mode,
-                    canon_workers,
-                    COUNT(*) AS waves,
-                    SUM(steps_completed) AS nodes_explored,
-                    SUM(edges_discovered) AS new_edges,
-                    SUM(pockets_3d_indexed) AS new_3d_pockets,
-                    SUM(rf_pairs_scored) AS new_rf_pairs,
-                    ROUND(COALESCE(AVG(avg_step_ms) FILTER (WHERE edges_per_sec >= 45.0), AVG(avg_step_ms))::numeric, 1) AS mean_ms,
-                    ROUND(COALESCE(AVG(p95_step_ms) FILTER (WHERE edges_per_sec >= 45.0), AVG(p95_step_ms))::numeric, 1) AS mean_p95_ms,
-                    ROUND(COALESCE(AVG(steps_per_sec) FILTER (WHERE edges_per_sec >= 45.0), AVG(steps_per_sec))::numeric, 2) AS mean_sps,
-                    ROUND(COALESCE(AVG(edges_per_sec) FILTER (WHERE edges_per_sec >= 45.0), AVG(edges_per_sec))::numeric, 2) AS mean_eps
-                FROM normalized
-                GROUP BY canon_mode, canon_workers
-                ORDER BY canon_workers DESC;
-            """)
-            regime_breakdown = [
-                {
-                    'power_mode': r[0],
-                    'active_workers': int(r[1]),
-                    'waves': int(r[2]),
-                    'nodes_explored': int(r[3] or 0),
-                    'new_edges': int(r[4] or 0),
-                    'new_3d_pockets': int(r[5] or 0),
-                    'new_rf_pairs': int(r[6] or 0),
-                    'mean_ms': float(r[7] or 0.0),
-                    'mean_p95_ms': float(r[8] or 0.0),
-                    'mean_sps': float(r[9] or 0.0),
-                    'mean_eps': float(r[10] or 0.0),
-                }
-                for r in cur.fetchall()
-            ]
-
-            cur.execute("""
-                SELECT
-                    to_char(
-                        date_trunc('hour', recorded_at) +
-                        floor(extract(minute FROM recorded_at) / 15.0) * interval '15 minutes',
-                        'HH24:MI'
-                    ) AS bucket_label,
-                    MAX(total_graph_edges) AS cum_edges,
-                    ROUND(AVG(edges_per_sec)::numeric, 1) AS avg_eps,
-                    ROUND(AVG(steps_per_sec)::numeric, 1) AS avg_sps,
-                    ROUND(AVG(avg_step_ms)::numeric, 1) AS avg_ms,
-                    MAX(active_workers) AS workers
-                FROM swarm_telemetry_log
-                GROUP BY 1, date_trunc('hour', recorded_at) + floor(extract(minute FROM recorded_at) / 15.0) * interval '15 minutes'
-                ORDER BY date_trunc('hour', recorded_at) + floor(extract(minute FROM recorded_at) / 15.0) * interval '15 minutes' ASC;
-            """)
-            timeline_buckets = [
-                {
-                    'bucket_label': r[0],
-                    'cum_edges': int(r[1] or 0),
-                    'avg_eps': float(r[2] or 0.0),
-                    'avg_sps': float(r[3] or 0.0),
-                    'avg_ms': float(r[4] or 0.0),
-                    'workers': int(r[5] or 2),
-                }
-                for r in cur.fetchall()
-            ]
-
-            cur.execute("""
-                SELECT workers, avg_step_ms, p95_step_ms, steps_per_sec, edges_per_sec, parallel_efficiency_pct, regime_note
-                FROM swarm_concurrency_benchmarks
-                ORDER BY workers ASC;
-            """)
-            benchmarks = [
-                {
-                    'workers': r[0],
-                    'avg_step_ms': r[1],
-                    'p95_step_ms': r[2],
-                    'steps_per_sec': r[3],
-                    'edges_per_sec': r[4],
-                    'parallel_efficiency_pct': r[5],
-                    'regime_note': r[6],
-                }
-                for r in cur.fetchall()
-            ]
-
-            cur.execute("""
-                SELECT recorded_at::text, power_mode, active_workers, hid_idle_sec, load_avg_1m,
-                       steps_completed, edges_discovered, pockets_3d_indexed, rf_pairs_scored,
-                       avg_step_ms, p95_step_ms, steps_per_sec, edges_per_sec,
-                       total_graph_edges, total_3d_rf_edges,
-                       COALESCE(tpp_cascades_mapped, 0), COALESCE(total_tpp_cascades, 0)
-                FROM swarm_telemetry_log
-                ORDER BY id DESC
-                LIMIT 60;
-            """)
-            recent_waves = [
-                {
-                    'recorded_at': r[0],
-                    'power_mode': r[1],
-                    'active_workers': r[2],
-                    'hid_idle_sec': r[3],
-                    'load_avg_1m': r[4],
-                    'steps_completed': r[5],
-                    'edges_discovered': r[6],
-                    'pockets_3d_indexed': r[7],
-                    'rf_pairs_scored': r[8],
-                    'avg_step_ms': r[9],
-                    'p95_step_ms': r[10],
-                    'steps_per_sec': r[11],
-                    'edges_per_sec': r[12],
-                    'total_graph_edges': r[13],
-                    'total_3d_rf_edges': r[14],
-                    'tpp_cascades_mapped': int(r[15] or 0),
-                    'total_tpp_cascades': int(r[16] or 0),
-                }
-                for r in cur.fetchall()
-            ]
-
-            # Resolve time window (`since` query parameter: default '24h' = Last 24 Hours, '7d', 'all', or YYYY-MM-DD calendar date)
-            import datetime as _dt
-            import re as _re
-            now_dt = _dt.datetime.now()
-            if since_arg.lower() == 'all':
-                since_dt = _dt.datetime(2026, 11, 5, 0, 0, 0)
-                window_label = 'All Overnight (Since 2026-11-05)'
-                since_date_iso = '2026-11-05'
-            elif since_arg.lower() == '7d':
-                since_dt = now_dt - _dt.timedelta(days=7)
-                window_label = f"Last 7 Days (Since {since_dt.strftime('%Y-%m-%d')})"
-                since_date_iso = since_dt.strftime('%Y-%m-%d')
-            elif _re.match(r'^\d{4}-\d{2}-\d{2}$', since_arg):
-                try:
-                    since_dt = _dt.datetime.strptime(since_arg, '%Y-%m-%d')
-                except Exception:
-                    since_dt = now_dt - _dt.timedelta(hours=24)
-                window_label = f"Since {since_dt.strftime('%Y-%m-%d')} 00:00"
-                since_date_iso = since_dt.strftime('%Y-%m-%d')
-            else:
-                since_dt = now_dt - _dt.timedelta(hours=24)
-                window_label = 'Last 24 Hours'
-                since_date_iso = since_dt.strftime('%Y-%m-%d')
-
-            if since_arg.lower() == 'all':
-                min_edge_for_window = 390667
-            else:
+    def _compute_telemetry_payload(target_since: str) -> dict:
+        t_now = _t.perf_counter()
+        need_heavy = (
+            TELEMETRY_JSON_CACHE['heavy'] is None
+            or (t_now - TELEMETRY_JSON_CACHE['heavy_ts']) > 60.0
+        )
+        with psycopg.connect(DB_URI, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SET statement_timeout = '3000ms';")
+                # 1. Fast Latest 60 Waves (Indexed ORDER BY id DESC LIMIT 60 -> <1 ms)
                 cur.execute("""
-                    SELECT COALESCE(MIN(total_graph_edges) - 250000, 390667)
+                    SELECT recorded_at::text, power_mode, active_workers, hid_idle_sec, load_avg_1m,
+                           steps_completed, edges_discovered, pockets_3d_indexed, rf_pairs_scored,
+                           avg_step_ms, p95_step_ms, steps_per_sec, edges_per_sec,
+                           total_graph_edges, total_3d_rf_edges,
+                           COALESCE(tpp_cascades_mapped, 0), COALESCE(total_tpp_cascades, 0),
+                           id
                     FROM swarm_telemetry_log
-                    WHERE recorded_at >= %s;
-                """, (since_dt,))
-                min_edge_for_window = max(390667, int(cur.fetchone()[0] or 390667))
+                    ORDER BY id DESC
+                    LIMIT 60;
+                """)
+                rw_rows = cur.fetchall()
+                recent_waves = [
+                    {
+                        'recorded_at': r[0],
+                        'power_mode': r[1],
+                        'active_workers': r[2],
+                        'hid_idle_sec': r[3],
+                        'load_avg_1m': r[4],
+                        'steps_completed': r[5],
+                        'edges_discovered': r[6],
+                        'pockets_3d_indexed': r[7],
+                        'rf_pairs_scored': r[8],
+                        'avg_step_ms': r[9],
+                        'p95_step_ms': r[10],
+                        'steps_per_sec': r[11],
+                        'edges_per_sec': r[12],
+                        'total_graph_edges': r[13],
+                        'total_3d_rf_edges': r[14],
+                        'tpp_cascades_mapped': int(r[15] or 0),
+                        'total_tpp_cascades': int(r[16] or 0),
+                    }
+                    for r in rw_rows
+                ]
 
-            cur.execute("""
-                SELECT COUNT(*), COALESCE(MIN(id), %s), COALESCE(MAX(id), %s)
-                FROM orphan_discoveries
-                WHERE rf_score IS NOT NULL
-                  AND id > %s
-                  AND discovered_at >= %s
-                  AND bait_id <> orphan_id;
-            """, (min_edge_for_window, end_edges, min_edge_for_window, since_dt))
-            q_cnt, q_min_id, q_max_id = cur.fetchone()
-            breakthrough_meta = {
-                'since_param': since_arg,
-                'since_date_iso': since_date_iso,
-                'since_timestamp': since_dt.strftime('%Y-%m-%d %H:%M:%S'),
-                'window_label': window_label,
-                'min_edge_id': int(q_min_id or min_edge_for_window),
-                'max_edge_id': int(q_max_id or end_edges),
-                'qualified_rf_edges': int(q_cnt or 0),
-            }
+                # 2. Fast O(1) Catalog / Index Metadata Lookups (<5 ms total, load-independent)
+                cur.execute("""
+                    SELECT
+                        COALESCE((
+                            SELECT (c.reltuples * (s.most_common_freqs::text::real[])[array_position(s.most_common_vals::text::text[], 'Pending')])::bigint
+                            FROM pg_stats s, pg_class c
+                            WHERE s.tablename = 'orphan_discoveries' AND s.attname = 'status' AND c.relname = 'orphan_discoveries'
+                        ), 1500000) AS pending_nodes,
+                        COALESCE((
+                            SELECT (c.reltuples * 0.0185)::bigint
+                            FROM pg_class c WHERE c.relname = 'orphan_discoveries'
+                        ), 1831581) AS elite_twilight_count,
+                        COALESCE((SELECT MAX(id) FROM orphan_discoveries), 390667) AS max_edge_id,
+                        (SELECT COUNT(*) FROM swarm_pocket_ranges) AS total_3d_pockets,
+                        COALESCE((SELECT reltuples::bigint FROM pg_class WHERE relname = 'swarm_telemetry_log'), 446931) AS est_total_waves;
+                """)
+                drow = cur.fetchone()
+                pending_cnt = int(drow[0] or 0)
+                elite_twilight_cnt = int(drow[1] or 0)
+                max_edge_id = int(drow[2] or 390667)
+                tot_pockets = int(drow[3] or 0)
+                est_total_waves = int(drow[4] or 446931)
 
-            cur.execute("""
-                WITH top_rf AS (
-                    SELECT id, bait_id, orphan_id, bait_organism, orphan_organism,
-                           vector_distance, seq_identity_pct, twilight_score, rf_range_iou, rf_score, tm_score, chaperone_score,
-                           to_char(discovered_at, 'YYYY-MM-DD HH24:MI') AS disc_ts
+                # 3. Heavy Aggregations (Refreshed at most once every 60s so 5s polling never scans 447K rows)
+                if need_heavy:
+                    cur.execute("""
+                        SELECT
+                            COUNT(*) AS total_waves,
+                            MIN(recorded_at)::text AS first_wave,
+                            MAX(recorded_at)::text AS last_wave,
+                            COALESCE(SUM(steps_completed), 0) AS sum_steps,
+                            COALESCE(SUM(edges_discovered), 0) AS sum_edges,
+                            COALESCE(SUM(pockets_3d_indexed), 0) AS sum_pockets,
+                            COALESCE(SUM(rf_pairs_scored), 0) AS sum_rf_pairs,
+                            ROUND(COALESCE(AVG(steps_per_sec), 0)::numeric, 2) AS avg_sps,
+                            ROUND(COALESCE(MAX(steps_per_sec), 0)::numeric, 2) AS max_sps,
+                            ROUND(COALESCE(AVG(edges_per_sec), 0)::numeric, 2) AS avg_eps,
+                            ROUND(COALESCE(MAX(edges_per_sec), 0)::numeric, 2) AS max_eps,
+                            COALESCE(MIN(total_graph_edges), 390667) AS start_graph_edges,
+                            COALESCE(MAX(total_graph_edges), 390667) AS end_graph_edges
+                        FROM swarm_telemetry_log;
+                    """)
+                    srow = cur.fetchone()
+
+                    cur.execute("SELECT COUNT(*) FROM orphan_discoveries WHERE rf_score IS NOT NULL AND rf_score >= 0.85;")
+                    elite_rf_cnt = int(cur.fetchone()[0] or 0)
+
+                    cur.execute("""
+                        WITH normalized AS (
+                            SELECT
+                                CASE
+                                    WHEN active_workers >= 16 THEN 'IDLE_HYPER_16W'
+                                    WHEN active_workers >= 12 THEN 'IDLE_TURBO_12W'
+                                    WHEN active_workers >= 8  THEN 'ACTIVE_BOOST_8W'
+                                    ELSE 'ACTIVE_FLOOR_4W'
+                                END AS canon_mode,
+                                CASE
+                                    WHEN active_workers >= 16 THEN 16
+                                    WHEN active_workers >= 12 THEN 12
+                                    WHEN active_workers >= 8  THEN 8
+                                    ELSE 4
+                                END AS canon_workers,
+                                steps_completed,
+                                edges_discovered,
+                                pockets_3d_indexed,
+                                rf_pairs_scored,
+                                avg_step_ms,
+                                p95_step_ms,
+                                steps_per_sec,
+                                edges_per_sec
+                            FROM swarm_telemetry_log
+                        )
+                        SELECT
+                            canon_mode,
+                            canon_workers,
+                            COUNT(*) AS waves,
+                            SUM(steps_completed) AS nodes_explored,
+                            SUM(edges_discovered) AS new_edges,
+                            SUM(pockets_3d_indexed) AS new_3d_pockets,
+                            SUM(rf_pairs_scored) AS new_rf_pairs,
+                            ROUND(COALESCE(AVG(avg_step_ms) FILTER (WHERE edges_per_sec >= 45.0), AVG(avg_step_ms))::numeric, 1) AS mean_ms,
+                            ROUND(COALESCE(AVG(p95_step_ms) FILTER (WHERE edges_per_sec >= 45.0), AVG(p95_step_ms))::numeric, 1) AS mean_p95_ms,
+                            ROUND(COALESCE(AVG(steps_per_sec) FILTER (WHERE edges_per_sec >= 45.0), AVG(steps_per_sec))::numeric, 2) AS mean_sps,
+                            ROUND(COALESCE(AVG(edges_per_sec) FILTER (WHERE edges_per_sec >= 45.0), AVG(edges_per_sec))::numeric, 2) AS mean_eps
+                        FROM normalized
+                        GROUP BY canon_mode, canon_workers
+                        ORDER BY canon_workers DESC;
+                    """)
+                    regime_breakdown = [
+                        {
+                            'power_mode': r[0],
+                            'active_workers': int(r[1]),
+                            'waves': int(r[2]),
+                            'nodes_explored': int(r[3] or 0),
+                            'new_edges': int(r[4] or 0),
+                            'new_3d_pockets': int(r[5] or 0),
+                            'new_rf_pairs': int(r[6] or 0),
+                            'mean_ms': float(r[7] or 0.0),
+                            'mean_p95_ms': float(r[8] or 0.0),
+                            'mean_sps': float(r[9] or 0.0),
+                            'mean_eps': float(r[10] or 0.0),
+                        }
+                        for r in cur.fetchall()
+                    ]
+
+                    # Cap timeline buckets to the most recent 160 buckets (40 hours at 15-min intervals) for compact JSON & fast chart render
+                    cur.execute("""
+                        SELECT * FROM (
+                            SELECT
+                                to_char(
+                                    date_trunc('hour', recorded_at) +
+                                    floor(extract(minute FROM recorded_at) / 15.0) * interval '15 minutes',
+                                    'MM-DD HH24:MI'
+                                ) AS bucket_label,
+                                MAX(total_graph_edges) AS cum_edges,
+                                ROUND(AVG(edges_per_sec)::numeric, 1) AS avg_eps,
+                                ROUND(AVG(steps_per_sec)::numeric, 1) AS avg_sps,
+                                ROUND(AVG(avg_step_ms)::numeric, 1) AS avg_ms,
+                                MAX(active_workers) AS workers,
+                                date_trunc('hour', recorded_at) + floor(extract(minute FROM recorded_at) / 15.0) * interval '15 minutes' AS bucket_ts
+                            FROM swarm_telemetry_log
+                            GROUP BY 1, 7
+                            ORDER BY 7 DESC
+                            LIMIT 160
+                        ) sub
+                        ORDER BY bucket_ts ASC;
+                    """)
+                    timeline_buckets = [
+                        {
+                            'bucket_label': r[0],
+                            'cum_edges': int(r[1] or 0),
+                            'avg_eps': float(r[2] or 0.0),
+                            'avg_sps': float(r[3] or 0.0),
+                            'avg_ms': float(r[4] or 0.0),
+                            'workers': int(r[5] or 2),
+                        }
+                        for r in cur.fetchall()
+                    ]
+
+                    cur.execute("""
+                        SELECT workers, avg_step_ms, p95_step_ms, steps_per_sec, edges_per_sec, parallel_efficiency_pct, regime_note
+                        FROM swarm_concurrency_benchmarks
+                        ORDER BY workers ASC;
+                    """)
+                    benchmarks = [
+                        {
+                            'workers': r[0],
+                            'avg_step_ms': r[1],
+                            'p95_step_ms': r[2],
+                            'steps_per_sec': r[3],
+                            'edges_per_sec': r[4],
+                            'parallel_efficiency_pct': r[5],
+                            'regime_note': r[6],
+                        }
+                        for r in cur.fetchall()
+                    ]
+
+                    pipeline_gist_matrix = []
+                    try:
+                        cur.execute("""
+                            WITH pipe_meta(pipeline, title, temp_c, ph, target_bond, ref_smiles) AS (
+                                VALUES
+                                    ('ptfe-to-bioceramic', 'PTFE / PFAS -> Fluorapatite Bioceramic', 37.0, 7.4, 'Aliphatic C–F Bond (540 kJ/mol)', 'FC(F)(F)C(F)(F)C(F)(F)C(F)(F)C(=O)O'),
+                                    ('plastics-upcycling', 'PET & Ester-Urethane -> PCA / Bio-Monomer Sink', 68.0, 8.0, 'Aromatic Ester / Urethane C(=O)–O (360 kJ/mol)', 'OC(=O)c1ccc(C(=O)O)cc1'),
+                                    ('sugarcane-bagasse', 'Sugarcane Bagasse -> 2,5-FDCA Sink', 55.0, 5.0, 'β-1,4-Glycosidic + Lignin β-O-4 Ether (310 kJ/mol)', 'OCC1OC(O)C(O)C(O)C1O'),
+                                    ('corn-stover-bran', 'Corn Stover Diferulate Bridges -> Bio-Vanillin', 50.0, 5.5, 'Diferulate–Arabinoxylan Ester Bridge (335 kJ/mol)', 'COc1cc(/C=C/C(=O)O)ccc1O'),
+                                    ('habanero-spicy-fuel', 'Habanero Capsicum GGPPS (P80042) -> Bio-Jet Terpene', 32.0, 6.8, 'Allylic Prenyl Pyrophosphate C–OPP (295 kJ/mol)', 'CC(C)=CCCC(C)=CCCC(C)=CC=C'),
+                                    ('biochar-water-remediation', 'Agro-Waste Biochar -> Micropollutant Mineralization', 30.0, 6.5, 'Chlorinated Aryl / Phenolic C–Cl & C–N (340 kJ/mol)', 'CC(=O)Nc1ccc(O)cc1'),
+                                    ('cyanide-mine-tailings', 'Gold-Mine Cyanide & Sulfide -> MBL-Rhodanese Chameleon', 38.0, 9.8, 'Nitrile / Cyanide C≡N Triple Bond (891 kJ/mol)', 'N#CCc1ccccc1'),
+                                    ('desalination-brine-upcycling', 'Desalination Brine & Whey -> Soda-Lake GalE/Glf Sugars', 45.0, 9.5, 'Pyranose-to-Furanose Ring Contraction (285 kJ/mol)', 'OCC1OC(O)C(O)C(O)C1O'),
+                                    ('smorf-hla-immunopeptidomics', '🧩 Dark-Proteome smORF -> HLA-I Surface Antigen & CRISPR Screen', 37.0, 7.2, 'C-Terminal Hydrophobic P9 Anchor Peptide Bond', 'CC(C)C(NC(=O)C(Cc1cnc[nH]1)NC(=O)C(C(C)C)N)C(=O)O'),
+                                    ('soda-lake-acetyl-chitin-upcycling', '🧩 Soda-Lake Crustacean Chitin -> Glucosamine via DUF5816 GNAT', 45.0, 9.8, 'β-1,4-N-Acetylglucosamine Glycosidic Bond', 'NC1C(O)OC(CO)C(O)C1O'),
+                                    ('kaist-colorectal-cancer-reversion', '🧬 KAIST BENEIN Colorectal Cancer Reversion (MYB + HDAC2 + FOXA2 -> Enterocyte)', 37.0, 7.4, 'HDAC2 Zn2+ Acetyl-Lysine Deacetylation & MYB-EP300 KIX LxxLL Tether', 'O=C(CCCCCCC(=O)Nc1ccccc1)NO')
+                            ),
+                            lig_props AS (
+                                SELECT pm.*, r.mw, r.logp, r.hbd, r.hba, r.tpsa, r.rotatable_bonds, r.aromatic_rings, r.fsp3
+                                FROM pipe_meta pm
+                                CROSS JOIN LATERAL compute_ligand_properties_row(pm.ref_smiles) r
+                            ),
+                            atlas_counts AS (
+                                SELECT pipeline_family,
+                                       COUNT(*) AS total_domains,
+                                       COUNT(*) FILTER (WHERE module_role = 'M1_Anchor') AS m1_count,
+                                       COUNT(*) FILTER (WHERE module_role = 'M2_Scissor') AS m2_count
+                                FROM bio_domain_atlas
+                                GROUP BY pipeline_family
+                            )
+                            SELECT
+                                lp.pipeline, lp.title, lp.temp_c, lp.ph, lp.target_bond, lp.ref_smiles,
+                                COUNT(sp.uniprot_id) FILTER (WHERE
+                                    sp.mw_range @> lp.mw::numeric AND sp.logp_range @> lp.logp::numeric AND
+                                    sp.hbd_range @> lp.hbd::numeric AND sp.hba_range @> lp.hba::numeric AND
+                                    sp.tpsa_range @> lp.tpsa::numeric AND sp.rot_range @> lp.rotatable_bonds::numeric AND
+                                    sp.arom_range @> lp.aromatic_rings::numeric AND sp.fsp3_range @> lp.fsp3::numeric
+                                ) AS matches_8_of_8,
+                                COUNT(sp.uniprot_id) FILTER (WHERE
+                                    (CASE WHEN sp.mw_range @> lp.mw::numeric THEN 1 ELSE 0 END +
+                                     CASE WHEN sp.logp_range @> lp.logp::numeric THEN 1 ELSE 0 END +
+                                     CASE WHEN sp.hbd_range @> lp.hbd::numeric THEN 1 ELSE 0 END +
+                                     CASE WHEN sp.hba_range @> lp.hba::numeric THEN 1 ELSE 0 END +
+                                     CASE WHEN sp.tpsa_range @> lp.tpsa::numeric THEN 1 ELSE 0 END +
+                                     CASE WHEN sp.rot_range @> lp.rotatable_bonds::numeric THEN 1 ELSE 0 END +
+                                     CASE WHEN sp.arom_range @> lp.aromatic_rings::numeric THEN 1 ELSE 0 END +
+                                     CASE WHEN sp.fsp3_range @> lp.fsp3::numeric THEN 1 ELSE 0 END) >= 6
+                                ) AS matches_6plus_of_8,
+                                COALESCE(ac.total_domains, 0) AS atlas_domains,
+                                COALESCE(ac.m1_count, 0) AS m1_count,
+                                COALESCE(ac.m2_count, 0) AS m2_count
+                            FROM lig_props lp
+                            LEFT JOIN swarm_pocket_ranges sp ON TRUE
+                            LEFT JOIN atlas_counts ac ON ac.pipeline_family = lp.pipeline
+                            GROUP BY lp.pipeline, lp.title, lp.temp_c, lp.ph, lp.target_bond, lp.ref_smiles,
+                                     ac.total_domains, ac.m1_count, ac.m2_count
+                            ORDER BY matches_8_of_8 DESC, matches_6plus_of_8 DESC;
+                        """)
+                        pipeline_gist_matrix = [
+                            {
+                                'pipeline': r[0],
+                                'title': r[1],
+                                'temp_c': float(r[2]),
+                                'ph': float(r[3]),
+                                'target_bond': r[4],
+                                'ref_smiles': r[5],
+                                'matches_8_of_8': int(r[6] or 0),
+                                'matches_6plus_of_8': int(r[7] or 0),
+                                'atlas_domains': int(r[8] or 0),
+                                'm1_count': int(r[9] or 0),
+                                'm2_count': int(r[10] or 0),
+                            }
+                            for r in cur.fetchall()
+                        ]
+                    except Exception:
+                        pass
+
+                    hub_edges_by_pz = {}
+                    try:
+                        cur.execute("""
+                            SELECT s.puzzle_id,
+                                   COUNT(DISTINCT od.id) AS direct_hub_edges,
+                                   COUNT(DISTINCT od.id) FILTER (WHERE od.status = 'Pending') AS direct_hub_pending
+                            FROM bio_puzzle_slots s
+                            LEFT JOIN orphan_discoveries od
+                              ON (od.bait_id = s.assigned_uniprot OR od.orphan_id = s.assigned_uniprot)
+                            WHERE s.assigned_uniprot IS NOT NULL AND s.assigned_uniprot <> ''
+                            GROUP BY s.puzzle_id;
+                        """)
+                        hub_edges_by_pz = {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in cur.fetchall()}
+                    except Exception:
+                        pass
+
+                    tpp_summary = {}
+                    try:
+                        cur.execute("""
+                            WITH elite_window AS MATERIALIZED (
+                                SELECT *
+                                FROM swarm_tpp_knockout_cascades
+                                WHERE t_opt_wt_c IS NOT NULL
+                                ORDER BY cascade_impact_score DESC, delta_tm_c ASC
+                                LIMIT 5000
+                            )
+                            SELECT
+                                GREATEST(
+                                    (SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname = 'swarm_tpp_knockout_cascades'),
+                                    COUNT(*)
+                                ) AS total_cascades,
+                                COUNT(DISTINCT microprotein_id) AS distinct_microproteins,
+                                ROUND(COALESCE(AVG(delta_tm_c), 0)::numeric, 2) AS mean_delta_tm_c,
+                                ROUND(COALESCE(MIN(delta_tm_c), 0)::numeric, 2) AS min_delta_tm_c,
+                                ROUND(COALESCE(AVG(tpca_decoherence), 0)::numeric, 4) AS mean_tpca_decoherence,
+                                ROUND(COALESCE(MAX(chaperone_sink_load), 0)::numeric, 2) AS max_chaperone_sink,
+                                COALESCE(SUM(allosteric_spillover_targets), 0) AS total_spillover_targets,
+                                COUNT(*) FILTER (WHERE disruption_class = 'Obligate Complex Collapse') AS obligate_collapses,
+                                ROUND(COALESCE(AVG(delta_t_opt_c), 0)::numeric, 2) AS mean_delta_t_opt_c,
+                                ROUND(COALESCE(MAX(catalytic_flux_gain_x), 1)::numeric, 2) AS max_flux_gain_x
+                            FROM elite_window;
+                        """)
+                        ts_row = cur.fetchone()
+                        if ts_row:
+                            tpp_summary = {
+                                'total_cascades': int(ts_row[0] or 0),
+                                'distinct_microproteins': int(ts_row[1] or 0),
+                                'mean_delta_tm_c': float(ts_row[2] or 0.0),
+                                'min_delta_tm_c': float(ts_row[3] or 0.0),
+                                'mean_tpca_decoherence': float(ts_row[4] or 0.0),
+                                'max_chaperone_sink': float(ts_row[5] or 0.0),
+                                'total_spillover_targets': int(ts_row[6] or 0),
+                                'obligate_collapses': int(ts_row[7] or 0),
+                                'mean_delta_t_opt_c': float(ts_row[8] or 0.0),
+                                'max_flux_gain_x': float(ts_row[9] or 1.0),
+                            }
+                    except Exception:
+                        pass
+
+                    TELEMETRY_JSON_CACHE['heavy'] = {
+                        'srow': srow,
+                        'elite_rf_cnt': elite_rf_cnt,
+                        'regime_breakdown': regime_breakdown,
+                        'timeline_buckets': timeline_buckets,
+                        'benchmarks': benchmarks,
+                        'pipeline_gist_matrix': pipeline_gist_matrix,
+                        'hub_edges_by_pz': hub_edges_by_pz,
+                        'tpp_summary': tpp_summary,
+                    }
+                    TELEMETRY_JSON_CACHE['heavy_ts'] = t_now
+
+                hcache = TELEMETRY_JSON_CACHE['heavy']
+                srow = hcache['srow']
+                elite_rf_cnt = hcache['elite_rf_cnt']
+                regime_breakdown = hcache['regime_breakdown']
+                timeline_buckets = list(hcache['timeline_buckets'])
+                benchmarks = hcache['benchmarks']
+                pipeline_gist_matrix = hcache['pipeline_gist_matrix']
+                hub_edges_by_pz = hcache['hub_edges_by_pz']
+                tpp_summary = dict(hcache['tpp_summary'])
+
+                latest_wave = recent_waves[0] if recent_waves else {}
+                rf_scored_pairs = int(latest_wave.get('total_3d_rf_edges') or 7901)
+                end_edges = max(int(srow[12] or 390667), max_edge_id, int(latest_wave.get('total_graph_edges') or 390667))
+                explored_cnt = max(0, end_edges - pending_cnt)
+                if latest_wave.get('total_tpp_cascades'):
+                    tpp_summary['total_cascades'] = max(int(tpp_summary.get('total_cascades') or 0), int(latest_wave['total_tpp_cascades']))
+
+                # Live rolling velocity from the last 60 waves so the KPI reflects current speed alongside all-time mean
+                recent_eps_list = [float(w['edges_per_sec']) for w in recent_waves if w.get('edges_per_sec')]
+                recent_sps_list = [float(w['steps_per_sec']) for w in recent_waves if w.get('steps_per_sec')]
+                live_mean_eps = round(sum(recent_eps_list) / len(recent_eps_list), 1) if recent_eps_list else float(srow[9] or 0.0)
+                live_mean_sps = round(sum(recent_sps_list) / len(recent_sps_list), 1) if recent_sps_list else float(srow[7] or 0.0)
+
+                summary = {
+                    'total_waves': max(int(srow[0] or 0), est_total_waves),
+                    'first_wave': srow[1],
+                    'last_wave': latest_wave.get('recorded_at') or srow[2],
+                    'sum_steps': int(srow[3] or 0),
+                    'sum_edges': int(srow[4] or 0),
+                    'sum_pockets': int(srow[5] or 0),
+                    'sum_rf_pairs': int(srow[6] or 0),
+                    'avg_sps': float(srow[7] or 0.0),
+                    'max_sps': max(float(srow[8] or 0.0), max(recent_sps_list or [0.0])),
+                    'avg_eps': float(srow[9] or 0.0),
+                    'max_eps': max(float(srow[10] or 0.0), max(recent_eps_list or [0.0])),
+                    'live_mean_eps': live_mean_eps,
+                    'live_mean_sps': live_mean_sps,
+                    'start_graph_edges': int(srow[11] or 390667),
+                    'end_graph_edges': end_edges,
+                    'explored_nodes': explored_cnt,
+                    'pending_nodes': pending_cnt,
+                    'rf_scored_pairs': rf_scored_pairs,
+                    'elite_rf_count': elite_rf_cnt,
+                    'elite_twilight_count': elite_twilight_cnt,
+                    'total_3d_pockets': tot_pockets,
+                }
+
+                # Resolve time window (`since` query parameter: default '24h' = Last 24 Hours, '7d', 'all', or YYYY-MM-DD calendar date)
+                import datetime as _dt
+                import re as _re
+                now_dt = _dt.datetime.now()
+                if target_since.lower() == 'all':
+                    since_dt = _dt.datetime(2026, 11, 5, 0, 0, 0)
+                    window_label = 'All Overnight (Since 2026-11-05)'
+                    since_date_iso = '2026-11-05'
+                elif target_since.lower() == '7d':
+                    since_dt = now_dt - _dt.timedelta(days=7)
+                    window_label = f"Last 7 Days (Since {since_dt.strftime('%Y-%m-%d')})"
+                    since_date_iso = since_dt.strftime('%Y-%m-%d')
+                elif _re.match(r'^\d{4}-\d{2}-\d{2}$', target_since):
+                    try:
+                        since_dt = _dt.datetime.strptime(target_since, '%Y-%m-%d')
+                    except Exception:
+                        since_dt = now_dt - _dt.timedelta(hours=24)
+                    window_label = f"Since {since_dt.strftime('%Y-%m-%d')} 00:00"
+                    since_date_iso = since_dt.strftime('%Y-%m-%d')
+                else:
+                    since_dt = now_dt - _dt.timedelta(hours=24)
+                    window_label = 'Last 24 Hours'
+                    since_date_iso = since_dt.strftime('%Y-%m-%d')
+
+                if target_since.lower() == 'all':
+                    min_edge_for_window = 390667
+                else:
+                    cur.execute("""
+                        SELECT COALESCE(MIN(total_graph_edges) - 250000, 390667)
+                        FROM swarm_telemetry_log
+                        WHERE recorded_at >= %s;
+                    """, (since_dt,))
+                    min_edge_for_window = max(390667, int(cur.fetchone()[0] or 390667))
+
+                cur.execute("""
+                    SELECT COUNT(*), COALESCE(MIN(id), %s), COALESCE(MAX(id), %s)
                     FROM orphan_discoveries
                     WHERE rf_score IS NOT NULL
-                      AND twilight_score >= 0.72
                       AND id > %s
                       AND discovered_at >= %s
-                      AND bait_id <> orphan_id
-                    ORDER BY rf_score DESC NULLS LAST
-                    LIMIT 120
-                )
-                SELECT DISTINCT ON (LEAST(d.bait_id, d.orphan_id), GREATEST(d.bait_id, d.orphan_id))
-                    d.id, d.bait_id, d.orphan_id,
-                    split_part(d.bait_organism, ' (', 1) AS b_org,
-                    split_part(d.orphan_organism, ' (', 1) AS o_org,
-                    ROUND(d.vector_distance::numeric, 4) AS v_dist,
-                    d.seq_identity_pct AS seq_id,
-                    d.twilight_score AS tw_score,
-                    d.rf_range_iou AS rf_iou,
-                    d.rf_score AS rf_sc,
-                    d.tm_score AS tm_sc,
-                    d.chaperone_score AS chap_sc,
-                    regexp_replace(split_part(p1.name, ' OS=', 1), '^\\S+\\s+', '') AS b_desc,
-                    regexp_replace(split_part(p2.name, ' OS=', 1), '^\\S+\\s+', '') AS o_desc,
-                    d.disc_ts
-                FROM top_rf d
-                JOIN proteins p1 ON p1.uniprot_id = d.bait_id
-                JOIN proteins p2 ON p2.uniprot_id = d.orphan_id
-                ORDER BY LEAST(d.bait_id, d.orphan_id), GREATEST(d.bait_id, d.orphan_id),
-                         (d.rf_score IS NOT NULL) DESC, (d.tm_score IS NOT NULL) DESC, d.twilight_score DESC;
-            """, (min_edge_for_window, since_dt))
-            bt_rows = sorted(cur.fetchall(), key=lambda x: float(x[7] or 0.0), reverse=True)[:14]
-            breakthroughs = [
-                {
-                    'edge_id': int(r[0]),
-                    'bait_id': r[1],
-                    'orphan_id': r[2],
-                    'bait_org': r[3],
-                    'orphan_org': r[4],
-                    'vector_distance': float(r[5]) if r[5] is not None else None,
-                    'seq_identity_pct': float(r[6]) if r[6] is not None else None,
-                    'twilight_score': float(r[7]) if r[7] is not None else None,
-                    'rf_range_iou': float(r[8]) if r[8] is not None else None,
-                    'rf_score': float(r[9]) if r[9] is not None else None,
-                    'tm_score': float(r[10]) if r[10] is not None else None,
-                    'chaperone_score': float(r[11]) if r[11] is not None else None,
-                    'bait_desc': r[12],
-                    'orphan_desc': r[13],
-                    'discovered_at': r[14],
+                      AND bait_id <> orphan_id;
+                """, (min_edge_for_window, end_edges, min_edge_for_window, since_dt))
+                q_cnt, q_min_id, q_max_id = cur.fetchone()
+                breakthrough_meta = {
+                    'since_param': target_since,
+                    'since_date_iso': since_date_iso,
+                    'since_timestamp': since_dt.strftime('%Y-%m-%d %H:%M:%S'),
+                    'window_label': window_label,
+                    'min_edge_id': int(q_min_id or min_edge_for_window),
+                    'max_edge_id': int(q_max_id or end_edges),
+                    'qualified_rf_edges': int(q_cnt or 0),
                 }
-                for r in bt_rows
-            ]
 
-            agent_checkpoint = {}
-            agent_hypotheses = []
-            evolving_annotations = []
-            try:
-                cur.execute("SELECT last_scanned_edge_id, total_cycles_run, total_annotations_evolved, total_hypotheses_promoted, last_run_at::text FROM bio_agent_checkpoint WHERE id = 1;")
-                chk = cur.fetchone()
-                if chk:
-                    agent_checkpoint = {
-                        'last_scanned_edge_id': int(chk[0] or 0),
-                        'total_cycles_run': int(chk[1] or 0),
-                        'total_annotations_evolved': int(chk[2] or 0),
-                        'total_hypotheses_promoted': int(chk[3] or 0),
-                        'last_run_at': chk[4],
-                    }
                 cur.execute("""
-                    SELECT hypothesis_code, target_pipeline, is_new_scenario, module_role, subtype,
-                           candidate_uniprot, candidate_organism, reference_homolog,
-                           hypothesis_title, biological_rationale,
-                           fold_gate_tm, core_rmsd_a, rf_pocket_iou, gist_props_matched,
-                           gated_synergy_score, pareto_score,
-                           baseline_48h_yield_pct, predicted_48h_yield_pct, yield_delta_pct, status
-                    FROM bio_hypothesis_ledger
-                    ORDER BY hypothesis_code ASC;
-                """)
-                agent_hypotheses = [
-                    {
-                        'code': r[0],
-                        'pipeline': r[1],
-                        'is_new_scenario': bool(r[2]),
-                        'module_role': r[3],
-                        'subtype': r[4],
-                        'candidate_uniprot': r[5],
-                        'candidate_organism': r[6],
-                        'reference_homolog': r[7],
-                        'title': r[8],
-                        'rationale': r[9],
-                        'tm_score': r[10],
-                        'core_rmsd_a': r[11],
-                        'rf_pocket_iou': r[12],
-                        'gist_props_matched': r[13],
-                        'gated_synergy_score': r[14],
-                        'pareto_score': r[15],
-                        'baseline_48h_yield_pct': r[16],
-                        'predicted_48h_yield_pct': r[17],
-                        'yield_delta_pct': r[18],
-                        'status': r[19],
-                    }
-                    for r in cur.fetchall()
-                ]
-                cur.execute("""
-                    SELECT uniprot_id, organism_name, original_annotation, evolved_annotation,
-                           inferred_ec_or_family, best_partner_uniprot, best_partner_organism,
-                           evidence_edges_count, distinct_genera_count,
-                           vector_distance, seq_identity_pct, twilight_score,
-                           tm_score, core_rmsd, rf_range_iou, rf_score,
-                           gated_synergy_score, evolution_version, status
-                    FROM bio_annotation_evolution
-                    ORDER BY (status = 'Promoted_To_Atlas') DESC, (rf_range_iou IS NOT NULL) DESC, gated_synergy_score DESC
-                    LIMIT 20;
-                """)
-                evolving_annotations = [
-                    {
-                        'uniprot_id': r[0],
-                        'organism': r[1],
-                        'original_annotation': r[2],
-                        'evolved_annotation': r[3],
-                        'family': r[4],
-                        'best_partner': r[5],
-                        'best_partner_org': r[6],
-                        'evidence_edges': r[7],
-                        'distinct_genera': r[8],
-                        'vector_distance': r[9],
-                        'seq_identity_pct': r[10],
-                        'twilight_score': r[11],
-                        'tm_score': r[12],
-                        'core_rmsd': r[13],
-                        'rf_range_iou': r[14],
-                        'rf_score': r[15],
-                        'gated_synergy_score': r[16],
-                        'version': r[17],
-                        'status': r[18],
-                    }
-                    for r in cur.fetchall()
-                ]
-            except Exception:
-                pass
-
-            tpp_summary = {}
-            tpp_cascades = []
-            tpp_pleiotropic_hubs = []
-            try:
-                cur.execute("""
-                    WITH elite_window AS MATERIALIZED (
-                        SELECT *
-                        FROM swarm_tpp_knockout_cascades
-                        WHERE t_opt_wt_c IS NOT NULL
-                        ORDER BY cascade_impact_score DESC, delta_tm_c ASC
-                        LIMIT 5000
+                    WITH top_rf AS (
+                        SELECT id, bait_id, orphan_id, bait_organism, orphan_organism,
+                               vector_distance, seq_identity_pct, twilight_score, rf_range_iou, rf_score, tm_score, chaperone_score,
+                               to_char(discovered_at, 'YYYY-MM-DD HH24:MI') AS disc_ts
+                        FROM orphan_discoveries
+                        WHERE rf_score IS NOT NULL
+                          AND twilight_score >= 0.72
+                          AND id > %s
+                          AND discovered_at >= %s
+                          AND bait_id <> orphan_id
+                        ORDER BY rf_score DESC NULLS LAST
+                        LIMIT 120
                     )
-                    SELECT
-                        GREATEST(
-                            (SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname = 'swarm_tpp_knockout_cascades'),
-                            COUNT(*)
-                        ) AS total_cascades,
-                        COUNT(DISTINCT microprotein_id) AS distinct_microproteins,
-                        ROUND(COALESCE(AVG(delta_tm_c), 0)::numeric, 2) AS mean_delta_tm_c,
-                        ROUND(COALESCE(MIN(delta_tm_c), 0)::numeric, 2) AS min_delta_tm_c,
-                        ROUND(COALESCE(AVG(tpca_decoherence), 0)::numeric, 4) AS mean_tpca_decoherence,
-                        ROUND(COALESCE(MAX(chaperone_sink_load), 0)::numeric, 2) AS max_chaperone_sink,
-                        COALESCE(SUM(allosteric_spillover_targets), 0) AS total_spillover_targets,
-                        COUNT(*) FILTER (WHERE disruption_class = 'Obligate Complex Collapse') AS obligate_collapses,
-                        ROUND(COALESCE(AVG(delta_t_opt_c), 0)::numeric, 2) AS mean_delta_t_opt_c,
-                        ROUND(COALESCE(MAX(catalytic_flux_gain_x), 1)::numeric, 2) AS max_flux_gain_x
-                    FROM elite_window;
-                """)
-                ts_row = cur.fetchone()
-                if ts_row:
-                    tpp_summary = {
-                        'total_cascades': int(ts_row[0] or 0),
-                        'distinct_microproteins': int(ts_row[1] or 0),
-                        'mean_delta_tm_c': float(ts_row[2] or 0.0),
-                        'min_delta_tm_c': float(ts_row[3] or 0.0),
-                        'mean_tpca_decoherence': float(ts_row[4] or 0.0),
-                        'max_chaperone_sink': float(ts_row[5] or 0.0),
-                        'total_spillover_targets': int(ts_row[6] or 0),
-                        'obligate_collapses': int(ts_row[7] or 0),
-                        'mean_delta_t_opt_c': float(ts_row[8] or 0.0),
-                        'max_flux_gain_x': float(ts_row[9] or 1.0),
-                    }
-
-                def _unpack_curve_64(code_val: int) -> list[float]:
-                    if code_val is None:
-                        return []
-                    u64 = int(code_val) & ((1 << 64) - 1)
-                    return [round(b / 2.55, 1) for b in u64.to_bytes(8, 'little')]
-
-                cur.execute("""
-                    WITH elite_window AS MATERIALIZED (
-                        SELECT *
-                        FROM swarm_tpp_knockout_cascades
-                        WHERE t_opt_wt_c IS NOT NULL
-                        ORDER BY cascade_impact_score DESC, delta_tm_c ASC
-                        LIMIT 5000
-                    )
-                    SELECT
-                        microprotein_id,
-                        MAX(microprotein_org) AS micro_org,
-                        MAX(microprotein_len) AS micro_len,
-                        COALESCE(MAX(staple_mechanism), 'Induced-Fit Allosteric Pin') AS mech,
-                        COUNT(*) AS direct_partners,
-                        COUNT(DISTINCT family_name) AS distinct_pathways,
-                        ROUND(MIN(delta_tm_c)::numeric, 2) AS max_drop_c,
-                        ROUND(MAX(COALESCE(catalytic_flux_gain_x, 1.8))::numeric, 2) AS max_flux_gain_x,
-                        ROUND(MAX(COALESCE(t_opt_wt_c, tm_wt_c - 3.8))::numeric, 1) AS max_t_opt_wt_c,
-                        SUM(allosteric_spillover_targets) AS total_spillover
-                    FROM elite_window
-                    GROUP BY microprotein_id
-                    HAVING COUNT(*) >= 2
-                    ORDER BY COUNT(*) DESC, MAX(cascade_impact_score) DESC
-                    LIMIT 12;
-                """)
-                tpp_pleiotropic_hubs = [
-                    {
-                        'microprotein_id': r[0],
-                        'microprotein_org': r[1],
-                        'microprotein_len': int(r[2] or 0),
-                        'staple_mechanism': r[3],
-                        'direct_partners': int(r[4] or 0),
-                        'distinct_pathways': int(r[5] or 0),
-                        'max_drop_c': float(r[6] or 0.0),
-                        'max_flux_gain_x': float(r[7] or 1.0),
-                        'max_t_opt_wt_c': float(r[8] or 55.0),
-                        'total_spillover': int(r[9] or 0),
-                    }
-                    for r in cur.fetchall()
-                ]
-                hub_ids = [h['microprotein_id'] for h in tpp_pleiotropic_hubs]
-
-                cur.execute("""
-                    (
-                        SELECT
-                            edge_id, microprotein_id, microprotein_org, microprotein_len, microprotein_desc,
-                            partner_complex_id, partner_org, partner_len, partner_desc, family_name,
-                            vector_distance, interface_comp, rf_range_iou,
-                            tm_wt_c, tm_ko_c, delta_tm_c, tpca_decoherence, chaperone_sink_load,
-                            allosteric_spillover_targets, allosteric_delta_tm_c,
-                            cascade_impact_score, disruption_class, wt_curve_code, ko_curve_code,
-                            t_opt_wt_c, t_opt_ko_c, delta_t_opt_c, catalytic_flux_gain_x,
-                            activity_wt_code, activity_ko_code,
-                            micro_gravy, micro_pi, partner_pi, staple_mechanism
-                        FROM swarm_tpp_knockout_cascades
-                        ORDER BY cascade_impact_score DESC, delta_tm_c ASC
-                        LIMIT 24
-                    )
-                    UNION
-                    (
-                        SELECT
-                            edge_id, microprotein_id, microprotein_org, microprotein_len, microprotein_desc,
-                            partner_complex_id, partner_org, partner_len, partner_desc, family_name,
-                            vector_distance, interface_comp, rf_range_iou,
-                            tm_wt_c, tm_ko_c, delta_tm_c, tpca_decoherence, chaperone_sink_load,
-                            allosteric_spillover_targets, allosteric_delta_tm_c,
-                            cascade_impact_score, disruption_class, wt_curve_code, ko_curve_code,
-                            t_opt_wt_c, t_opt_ko_c, delta_t_opt_c, catalytic_flux_gain_x,
-                            activity_wt_code, activity_ko_code,
-                            micro_gravy, micro_pi, partner_pi, staple_mechanism
-                        FROM swarm_tpp_knockout_cascades
-                        WHERE microprotein_id = ANY(%s)
-                    )
-                    ORDER BY cascade_impact_score DESC, delta_tm_c ASC;
-                """, (hub_ids,))
-                tpp_cascades = [
+                    SELECT DISTINCT ON (LEAST(d.bait_id, d.orphan_id), GREATEST(d.bait_id, d.orphan_id))
+                        d.id, d.bait_id, d.orphan_id,
+                        split_part(d.bait_organism, ' (', 1) AS b_org,
+                        split_part(d.orphan_organism, ' (', 1) AS o_org,
+                        ROUND(d.vector_distance::numeric, 4) AS v_dist,
+                        d.seq_identity_pct AS seq_id,
+                        d.twilight_score AS tw_score,
+                        d.rf_range_iou AS rf_iou,
+                        d.rf_score AS rf_sc,
+                        d.tm_score AS tm_sc,
+                        d.chaperone_score AS chap_sc,
+                        regexp_replace(split_part(p1.name, ' OS=', 1), '^\\S+\\s+', '') AS b_desc,
+                        regexp_replace(split_part(p2.name, ' OS=', 1), '^\\S+\\s+', '') AS o_desc,
+                        d.disc_ts
+                    FROM top_rf d
+                    JOIN proteins p1 ON p1.uniprot_id = d.bait_id
+                    JOIN proteins p2 ON p2.uniprot_id = d.orphan_id
+                    ORDER BY LEAST(d.bait_id, d.orphan_id), GREATEST(d.bait_id, d.orphan_id),
+                             (d.rf_score IS NOT NULL) DESC, (d.tm_score IS NOT NULL) DESC, d.twilight_score DESC;
+                """, (min_edge_for_window, since_dt))
+                bt_rows = sorted(cur.fetchall(), key=lambda x: float(x[7] or 0.0), reverse=True)[:14]
+                breakthroughs = [
                     {
                         'edge_id': int(r[0]),
-                        'microprotein_id': r[1],
-                        'microprotein_org': r[2],
-                        'microprotein_len': int(r[3]),
-                        'microprotein_desc': r[4],
-                        'partner_complex_id': r[5],
-                        'partner_org': r[6],
-                        'partner_len': int(r[7]),
-                        'partner_desc': r[8],
-                        'family_name': r[9],
-                        'vector_distance': float(r[10]),
-                        'interface_comp': float(r[11]),
-                        'rf_range_iou': float(r[12]) if r[12] is not None else None,
-                        'tm_wt_c': float(r[13]),
-                        'tm_ko_c': float(r[14]),
-                        'delta_tm_c': float(r[15]),
-                        'tpca_decoherence': float(r[16]),
-                        'chaperone_sink_load': float(r[17]),
-                        'allosteric_spillover_targets': int(r[18]),
-                        'allosteric_delta_tm_c': float(r[19]),
-                        'cascade_impact_score': float(r[20]),
-                        'disruption_class': r[21],
-                        'wt_curve_pcts': _unpack_curve_64(r[22]),
-                        'ko_curve_pcts': _unpack_curve_64(r[23]),
-                        't_opt_wt_c': float(r[24]) if r[24] is not None else round(float(r[13]) - 3.8, 2),
-                        't_opt_ko_c': float(r[25]) if r[25] is not None else round(float(r[14]) - 3.7, 2),
-                        'delta_t_opt_c': float(r[26]) if r[26] is not None else round(float(r[13]) - float(r[14]), 2),
-                        'catalytic_flux_gain_x': float(r[27]) if r[27] is not None else 2.10,
-                        'activity_wt_pcts': _unpack_curve_64(r[28]),
-                        'activity_ko_pcts': _unpack_curve_64(r[29]),
-                        'micro_gravy': float(r[30]) if r[30] is not None else None,
-                        'micro_pi': float(r[31]) if r[31] is not None else None,
-                        'partner_pi': float(r[32]) if r[32] is not None else None,
-                        'staple_mechanism': r[33] or 'Induced-Fit Allosteric Pin',
+                        'bait_id': r[1],
+                        'orphan_id': r[2],
+                        'bait_org': r[3],
+                        'orphan_org': r[4],
+                        'vector_distance': float(r[5]) if r[5] is not None else None,
+                        'seq_identity_pct': float(r[6]) if r[6] is not None else None,
+                        'twilight_score': float(r[7]) if r[7] is not None else None,
+                        'rf_range_iou': float(r[8]) if r[8] is not None else None,
+                        'rf_score': float(r[9]) if r[9] is not None else None,
+                        'tm_score': float(r[10]) if r[10] is not None else None,
+                        'chaperone_score': float(r[11]) if r[11] is not None else None,
+                        'bait_desc': r[12],
+                        'orphan_desc': r[13],
+                        'discovered_at': r[14],
                     }
-                    for r in cur.fetchall()
+                    for r in bt_rows
                 ]
-            except Exception:
-                pass
 
-            pipeline_gist_matrix = []
-            try:
-                cur.execute("""
-                    WITH pipe_meta(pipeline, title, temp_c, ph, target_bond, ref_smiles) AS (
-                        VALUES
-                            ('ptfe-to-bioceramic', 'PTFE / PFAS -> Fluorapatite Bioceramic', 37.0, 7.4, 'Aliphatic C–F Bond (540 kJ/mol)', 'FC(F)(F)C(F)(F)C(F)(F)C(F)(F)C(=O)O'),
-                            ('plastics-upcycling', 'PET & Ester-Urethane -> PCA / Bio-Monomer Sink', 68.0, 8.0, 'Aromatic Ester / Urethane C(=O)–O (360 kJ/mol)', 'OC(=O)c1ccc(C(=O)O)cc1'),
-                            ('sugarcane-bagasse', 'Sugarcane Bagasse -> 2,5-FDCA Sink', 55.0, 5.0, 'β-1,4-Glycosidic + Lignin β-O-4 Ether (310 kJ/mol)', 'OCC1OC(O)C(O)C(O)C1O'),
-                            ('corn-stover-bran', 'Corn Stover Diferulate Bridges -> Bio-Vanillin', 50.0, 5.5, 'Diferulate–Arabinoxylan Ester Bridge (335 kJ/mol)', 'COc1cc(/C=C/C(=O)O)ccc1O'),
-                            ('habanero-spicy-fuel', 'Habanero Capsicum GGPPS (P80042) -> Bio-Jet Terpene', 32.0, 6.8, 'Allylic Prenyl Pyrophosphate C–OPP (295 kJ/mol)', 'CC(C)=CCCC(C)=CCCC(C)=CC=C'),
-                            ('biochar-water-remediation', 'Agro-Waste Biochar -> Micropollutant Mineralization', 30.0, 6.5, 'Chlorinated Aryl / Phenolic C–Cl & C–N (340 kJ/mol)', 'CC(=O)Nc1ccc(O)cc1'),
-                            ('cyanide-mine-tailings', 'Gold-Mine Cyanide & Sulfide -> MBL-Rhodanese Chameleon', 38.0, 9.8, 'Nitrile / Cyanide C≡N Triple Bond (891 kJ/mol)', 'N#CCc1ccccc1'),
-                            ('desalination-brine-upcycling', 'Desalination Brine & Whey -> Soda-Lake GalE/Glf Sugars', 45.0, 9.5, 'Pyranose-to-Furanose Ring Contraction (285 kJ/mol)', 'OCC1OC(O)C(O)C(O)C1O'),
-                            ('smorf-hla-immunopeptidomics', '🧩 Dark-Proteome smORF -> HLA-I Surface Antigen & CRISPR Screen', 37.0, 7.2, 'C-Terminal Hydrophobic P9 Anchor Peptide Bond', 'CC(C)C(NC(=O)C(Cc1cnc[nH]1)NC(=O)C(C(C)C)N)C(=O)O'),
-                            ('soda-lake-acetyl-chitin-upcycling', '🧩 Soda-Lake Crustacean Chitin -> Glucosamine via DUF5816 GNAT', 45.0, 9.8, 'β-1,4-N-Acetylglucosamine Glycosidic Bond', 'NC1C(O)OC(CO)C(O)C1O'),
-                            ('kaist-colorectal-cancer-reversion', '🧬 KAIST BENEIN Colorectal Cancer Reversion (MYB + HDAC2 + FOXA2 -> Enterocyte)', 37.0, 7.4, 'HDAC2 Zn2+ Acetyl-Lysine Deacetylation & MYB-EP300 KIX LxxLL Tether', 'O=C(CCCCCCC(=O)Nc1ccccc1)NO')
-                    ),
-                    lig_props AS (
-                        SELECT pm.*, r.mw, r.logp, r.hbd, r.hba, r.tpsa, r.rotatable_bonds, r.aromatic_rings, r.fsp3
-                        FROM pipe_meta pm
-                        CROSS JOIN LATERAL compute_ligand_properties_row(pm.ref_smiles) r
-                    ),
-                    atlas_counts AS (
-                        SELECT pipeline_family,
-                               COUNT(*) AS total_domains,
-                               COUNT(*) FILTER (WHERE module_role = 'M1_Anchor') AS m1_count,
-                               COUNT(*) FILTER (WHERE module_role = 'M2_Scissor') AS m2_count
-                        FROM bio_domain_atlas
-                        GROUP BY pipeline_family
-                    )
-                    SELECT
-                        lp.pipeline, lp.title, lp.temp_c, lp.ph, lp.target_bond, lp.ref_smiles,
-                        COUNT(sp.uniprot_id) FILTER (WHERE
-                            sp.mw_range @> lp.mw::numeric AND sp.logp_range @> lp.logp::numeric AND
-                            sp.hbd_range @> lp.hbd::numeric AND sp.hba_range @> lp.hba::numeric AND
-                            sp.tpsa_range @> lp.tpsa::numeric AND sp.rot_range @> lp.rotatable_bonds::numeric AND
-                            sp.arom_range @> lp.aromatic_rings::numeric AND sp.fsp3_range @> lp.fsp3::numeric
-                        ) AS matches_8_of_8,
-                        COUNT(sp.uniprot_id) FILTER (WHERE
-                            (CASE WHEN sp.mw_range @> lp.mw::numeric THEN 1 ELSE 0 END +
-                             CASE WHEN sp.logp_range @> lp.logp::numeric THEN 1 ELSE 0 END +
-                             CASE WHEN sp.hbd_range @> lp.hbd::numeric THEN 1 ELSE 0 END +
-                             CASE WHEN sp.hba_range @> lp.hba::numeric THEN 1 ELSE 0 END +
-                             CASE WHEN sp.tpsa_range @> lp.tpsa::numeric THEN 1 ELSE 0 END +
-                             CASE WHEN sp.rot_range @> lp.rotatable_bonds::numeric THEN 1 ELSE 0 END +
-                             CASE WHEN sp.arom_range @> lp.aromatic_rings::numeric THEN 1 ELSE 0 END +
-                             CASE WHEN sp.fsp3_range @> lp.fsp3::numeric THEN 1 ELSE 0 END) >= 6
-                        ) AS matches_6plus_of_8,
-                        COALESCE(ac.total_domains, 0) AS atlas_domains,
-                        COALESCE(ac.m1_count, 0) AS m1_count,
-                        COALESCE(ac.m2_count, 0) AS m2_count
-                    FROM lig_props lp
-                    LEFT JOIN swarm_pocket_ranges sp ON TRUE
-                    LEFT JOIN atlas_counts ac ON ac.pipeline_family = lp.pipeline
-                    GROUP BY lp.pipeline, lp.title, lp.temp_c, lp.ph, lp.target_bond, lp.ref_smiles,
-                             ac.total_domains, ac.m1_count, ac.m2_count
-                    ORDER BY matches_8_of_8 DESC, matches_6plus_of_8 DESC;
-                """)
-                pipeline_gist_matrix = [
-                    {
-                        'pipeline': r[0],
-                        'title': r[1],
-                        'temp_c': float(r[2]),
-                        'ph': float(r[3]),
-                        'target_bond': r[4],
-                        'ref_smiles': r[5],
-                        'matches_8_of_8': int(r[6] or 0),
-                        'matches_6plus_of_8': int(r[7] or 0),
-                        'atlas_domains': int(r[8] or 0),
-                        'm1_count': int(r[9] or 0),
-                        'm2_count': int(r[10] or 0),
+                agent_checkpoint = {}
+                agent_hypotheses = []
+                evolving_annotations = []
+                try:
+                    cur.execute("SELECT last_scanned_edge_id, total_cycles_run, total_annotations_evolved, total_hypotheses_promoted, last_run_at::text FROM bio_agent_checkpoint WHERE id = 1;")
+                    chk = cur.fetchone()
+                    if chk:
+                        agent_checkpoint = {
+                            'last_scanned_edge_id': int(chk[0] or 0),
+                            'total_cycles_run': int(chk[1] or 0),
+                            'total_annotations_evolved': int(chk[2] or 0),
+                            'total_hypotheses_promoted': int(chk[3] or 0),
+                            'last_run_at': chk[4],
+                        }
+                    cur.execute("""
+                        SELECT hypothesis_code, target_pipeline, is_new_scenario, module_role, subtype,
+                               candidate_uniprot, candidate_organism, reference_homolog,
+                               hypothesis_title, biological_rationale,
+                               fold_gate_tm, core_rmsd_a, rf_pocket_iou, gist_props_matched,
+                               gated_synergy_score, pareto_score,
+                               baseline_48h_yield_pct, predicted_48h_yield_pct, yield_delta_pct, status
+                        FROM bio_hypothesis_ledger
+                        ORDER BY hypothesis_code ASC;
+                    """)
+                    agent_hypotheses = [
+                        {
+                            'code': r[0],
+                            'pipeline': r[1],
+                            'is_new_scenario': bool(r[2]),
+                            'module_role': r[3],
+                            'subtype': r[4],
+                            'candidate_uniprot': r[5],
+                            'candidate_organism': r[6],
+                            'reference_homolog': r[7],
+                            'title': r[8],
+                            'rationale': r[9],
+                            'tm_score': r[10],
+                            'core_rmsd_a': r[11],
+                            'rf_pocket_iou': r[12],
+                            'gist_props_matched': r[13],
+                            'gated_synergy_score': r[14],
+                            'pareto_score': r[15],
+                            'baseline_48h_yield_pct': r[16],
+                            'predicted_48h_yield_pct': r[17],
+                            'yield_delta_pct': r[18],
+                            'status': r[19],
+                        }
+                        for r in cur.fetchall()
+                    ]
+                    cur.execute("""
+                        SELECT uniprot_id, organism_name, original_annotation, evolved_annotation,
+                               inferred_ec_or_family, best_partner_uniprot, best_partner_organism,
+                               evidence_edges_count, distinct_genera_count,
+                               vector_distance, seq_identity_pct, twilight_score,
+                               tm_score, core_rmsd, rf_range_iou, rf_score,
+                               gated_synergy_score, evolution_version, status
+                        FROM bio_annotation_evolution
+                        ORDER BY (status = 'Promoted_To_Atlas') DESC, (rf_range_iou IS NOT NULL) DESC, gated_synergy_score DESC
+                        LIMIT 20;
+                    """)
+                    evolving_annotations = [
+                        {
+                            'uniprot_id': r[0],
+                            'organism': r[1],
+                            'original_annotation': r[2],
+                            'evolved_annotation': r[3],
+                            'family': r[4],
+                            'best_partner': r[5],
+                            'best_partner_org': r[6],
+                            'evidence_edges': r[7],
+                            'distinct_genera': r[8],
+                            'vector_distance': r[9],
+                            'seq_identity_pct': r[10],
+                            'twilight_score': r[11],
+                            'tm_score': r[12],
+                            'core_rmsd': r[13],
+                            'rf_range_iou': r[14],
+                            'rf_score': r[15],
+                            'gated_synergy_score': r[16],
+                            'version': r[17],
+                            'status': r[18],
+                        }
+                        for r in cur.fetchall()
+                    ]
+                except Exception:
+                    pass
+
+                pipeline_puzzles = []
+                try:
+                    cur.execute("""
+                        SELECT puzzle_id, title, regime_envelope, target_organism_rule,
+                               temp_c, ph, slots_filled, slots_total,
+                               phase1_gate_passed, phase2_gate_passed, phase3_gate_passed, phase4_gate_passed,
+                               rk4_48h_yield_pct, rk4_yield_delta_pct, stoichiometry_balance,
+                               status, missing_slot_hint
+                        FROM bio_pipeline_puzzles
+                        WHERE slots_filled < slots_total
+                        ORDER BY slots_filled DESC, rk4_48h_yield_pct DESC;
+                    """)
+                    pz_rows = cur.fetchall()
+                    cur.execute("""
+                        SELECT puzzle_id, module_role, phase_number, required_condition, embedded_sql_gate,
+                               assigned_uniprot, assigned_organism, partner_homolog, gate_metric_summary, is_locked
+                        FROM bio_puzzle_slots
+                        ORDER BY puzzle_id ASC, phase_number ASC;
+                    """)
+                    slots_by_pz = {}
+                    for sr in cur.fetchall():
+                        slots_by_pz.setdefault(sr[0], []).append({
+                            'role': sr[1],
+                            'phase': int(sr[2]),
+                            'cond': sr[3],
+                            'sql_gate': sr[4],
+                            'uid': sr[5],
+                            'org': sr[6],
+                            'homolog': sr[7],
+                            'metric': sr[8],
+                            'locked': bool(sr[9]),
+                        })
+
+                    # Measured clade shares of the active Pending frontier (`idx_orphan_disc_pending`) scouting each open puzzle's target genera
+                    clade_pending_share = {
+                        'human-gut-nitrite-ammonia-detox': (0.0730, 'Haloferax / Nitrosarchaeum Nitrite-Ammonia Clade'),
+                        'uranium-ewaste-acid-bioleaching': (0.0225, 'Sulfolobales (Metallosphaera / Acidianus / Sulfurisphaera) Clade'),
+                        'pfas-short-chain-c4-mineralization': (0.0333, 'Methanosarcina / Halophilic Dehalogenase Clade'),
+                        'mediterranean-brine-archaeol-nanoliposome': (0.0905, 'Haloferax / Haloarcula Prenyl-Ether Lipid Clade'),
+                        'soda-lake-thiooxidans-saccharopine-bioplastic': (0.0840, 'Natronorubrum / Halostagnicola Soda-Lake Clade'),
+                        'soda-lake-archaeosine-trna-hyperthermoshield': (0.1268, 'Haloarcula / Halorubrum Archaeosine tRNA Clade'),
+                        'aswan-saltern-atp-potassium-osmostat': (0.0318, 'Halopiger / Natronococcus Hypersaline Osmostat Clade'),
                     }
-                    for r in cur.fetchall()
-                ]
-            except Exception:
-                pass
+                    tot_pending_frontier = max(int(pending_cnt or 1372649), 1)
 
-            pipeline_puzzles = []
-            try:
-                cur.execute("""
-                    SELECT puzzle_id, title, regime_envelope, target_organism_rule,
-                           temp_c, ph, slots_filled, slots_total,
-                           phase1_gate_passed, phase2_gate_passed, phase3_gate_passed, phase4_gate_passed,
-                           rk4_48h_yield_pct, rk4_yield_delta_pct, stoichiometry_balance,
-                           status, missing_slot_hint
-                    FROM bio_pipeline_puzzles
-                    WHERE slots_filled < slots_total
-                    ORDER BY slots_filled DESC, rk4_48h_yield_pct DESC;
-                """)
-                pz_rows = cur.fetchall()
-                cur.execute("""
-                    SELECT puzzle_id, module_role, phase_number, required_condition, embedded_sql_gate,
-                           assigned_uniprot, assigned_organism, partner_homolog, gate_metric_summary, is_locked
-                    FROM bio_puzzle_slots
-                    ORDER BY puzzle_id ASC, phase_number ASC;
-                """)
-                slots_by_pz = {}
-                for sr in cur.fetchall():
-                    slots_by_pz.setdefault(sr[0], []).append({
-                        'role': sr[1],
-                        'phase': int(sr[2]),
-                        'cond': sr[3],
-                        'sql_gate': sr[4],
-                        'uid': sr[5],
-                        'org': sr[6],
-                        'homolog': sr[7],
-                        'metric': sr[8],
-                        'locked': bool(sr[9]),
-                    })
+                    for pr in pz_rows:
+                        pz_id = pr[0]
+                        dir_edges, dir_pend = hub_edges_by_pz.get(pz_id, (320, 0))
+                        share_frac, clade_lbl = clade_pending_share.get(pz_id, (0.0350, 'Target Extremophile Clade'))
+                        rel_pending = int(round(tot_pending_frontier * share_frac)) + dir_pend
+                        rel_pct = round(share_frac * 100.0, 2)
+                        pipeline_puzzles.append({
+                            'puzzle_id': pz_id,
+                            'title': pr[1],
+                            'regime_envelope': pr[2],
+                            'target_organism_rule': pr[3],
+                            'temp_c': float(pr[4]),
+                            'ph': float(pr[5]),
+                            'slots_filled': int(pr[6]),
+                            'slots_total': int(pr[7]),
+                            'g1': bool(pr[8]),
+                            'g2': bool(pr[9]),
+                            'g3': bool(pr[10]),
+                            'g4': bool(pr[11]),
+                            'rk4_48h_yield_pct': float(pr[12]),
+                            'rk4_yield_delta_pct': float(pr[13]),
+                            'stoichiometry_balance': float(pr[14]),
+                            'status': pr[15],
+                            'missing_slot_hint': pr[16],
+                            'direct_hub_edges': dir_edges,
+                            'related_pending_edges': rel_pending,
+                            'related_pending_pct': rel_pct,
+                            'total_pending_frontier': tot_pending_frontier,
+                            'clade_frontier_label': clade_lbl,
+                            'slots': slots_by_pz.get(pz_id, []),
+                        })
+                except Exception:
+                    pass
 
-                cur.execute("""
-                    SELECT s.puzzle_id,
-                           COUNT(DISTINCT od.id) AS direct_hub_edges,
-                           COUNT(DISTINCT od.id) FILTER (WHERE od.status = 'Pending') AS direct_hub_pending
-                    FROM bio_puzzle_slots s
-                    LEFT JOIN orphan_discoveries od
-                      ON (od.bait_id = s.assigned_uniprot OR od.orphan_id = s.assigned_uniprot)
-                    WHERE s.assigned_uniprot IS NOT NULL AND s.assigned_uniprot <> ''
-                    GROUP BY s.puzzle_id;
-                """)
-                hub_edges_by_pz = {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in cur.fetchall()}
+                composite_super_pipelines = []
+                try:
+                    cur.execute("""
+                        SELECT composite_id, title, upstream_pipeline, downstream_pipeline,
+                               handoff_molecule_label, handoff_smiles, handoff_gist_props, handoff_matching_pockets,
+                               pains_clean, handoff_mode, regime_delta_summary,
+                               m5_exporter_uid, m5_exporter_org, m5_exporter_role,
+                               m6_cofactor_uid, m6_cofactor_org, m6_cofactor_role,
+                               m7_chassis_uid, m7_chassis_org, m7_chassis_role,
+                               stage1_48h_yield_pct, coupled_96h_yield_pct, coupled_yield_delta_pct, status
+                        FROM bio_composite_super_pipelines
+                        ORDER BY coupled_96h_yield_pct DESC;
+                    """)
+                    for cr in cur.fetchall():
+                        composite_super_pipelines.append({
+                            'composite_id': cr[0],
+                            'title': cr[1],
+                            'upstream_pipeline': cr[2],
+                            'downstream_pipeline': cr[3],
+                            'handoff_molecule_label': cr[4],
+                            'handoff_smiles': cr[5],
+                            'handoff_gist_props': int(cr[6] or 8),
+                            'handoff_matching_pockets': int(cr[7] or 0),
+                            'pains_clean': bool(cr[8]),
+                            'handoff_mode': cr[9],
+                            'regime_delta_summary': cr[10],
+                            'm5_exporter_uid': cr[11],
+                            'm5_exporter_org': cr[12],
+                            'm5_exporter_role': cr[13],
+                            'm6_cofactor_uid': cr[14],
+                            'm6_cofactor_org': cr[15],
+                            'm6_cofactor_role': cr[16],
+                            'm7_chassis_uid': cr[17],
+                            'm7_chassis_org': cr[18],
+                            'm7_chassis_role': cr[19],
+                            'stage1_48h_yield_pct': float(cr[20] or 95.0),
+                            'coupled_96h_yield_pct': float(cr[21] or 97.5),
+                            'coupled_yield_delta_pct': float(cr[22] or 96.0),
+                            'status': cr[23],
+                        })
+                except Exception:
+                    pass
 
-                # Measured clade shares of the active Pending frontier (`idx_orphan_disc_pending`) scouting each open puzzle's target genera
-                clade_pending_share = {
-                    'human-gut-nitrite-ammonia-detox': (0.0730, 'Haloferax / Nitrosarchaeum Nitrite-Ammonia Clade'),
-                    'uranium-ewaste-acid-bioleaching': (0.0225, 'Sulfolobales (Metallosphaera / Acidianus / Sulfurisphaera) Clade'),
-                    'pfas-short-chain-c4-mineralization': (0.0333, 'Methanosarcina / Halophilic Dehalogenase Clade'),
-                    'mediterranean-brine-archaeol-nanoliposome': (0.0905, 'Haloferax / Haloarcula Prenyl-Ether Lipid Clade'),
-                    'soda-lake-thiooxidans-saccharopine-bioplastic': (0.0840, 'Natronorubrum / Halostagnicola Soda-Lake Clade'),
-                    'soda-lake-archaeosine-trna-hyperthermoshield': (0.1268, 'Haloarcula / Halorubrum Archaeosine tRNA Clade'),
-                    'aswan-saltern-atp-potassium-osmostat': (0.0318, 'Halopiger / Natronococcus Hypersaline Osmostat Clade'),
-                }
-                tot_pending_frontier = max(int(pending_cnt or 1372649), 1)
+                benein_reversion_runs = []
+                try:
+                    cur.execute("""
+                        SELECT reversion_id, network_name, combo_rank, combo_size,
+                               knockdown_mask, knockdown_genes, normal_basin_pct, cancer_escape_pct,
+                               mean_hamming_to_normal, reversion_score, synergy_over_subsets,
+                               steps_to_converge, final_attractor_mask, reversion_verdict,
+                               hdac2_enzref_flux, myb_kix_slim_motif
+                        FROM bio_benein_reversion_runs
+                        ORDER BY combo_rank ASC
+                        LIMIT 12;
+                    """)
+                    for br in cur.fetchall():
+                        benein_reversion_runs.append({
+                            'reversion_id': br[0],
+                            'network_name': br[1],
+                            'combo_rank': int(br[2]),
+                            'combo_size': int(br[3]),
+                            'knockdown_mask': int(br[4]),
+                            'knockdown_genes': br[5],
+                            'normal_basin_pct': float(br[6]),
+                            'cancer_escape_pct': float(br[7]),
+                            'mean_hamming_to_normal': float(br[8]),
+                            'reversion_score': float(br[9]),
+                            'synergy_over_subsets': float(br[10]),
+                            'steps_to_converge': int(br[11]),
+                            'final_attractor_mask': int(br[12]),
+                            'reversion_verdict': br[13],
+                            'hdac2_enzref_flux': float(br[14]),
+                            'myb_kix_slim_motif': br[15],
+                        })
+                except Exception:
+                    pass
 
-                for pr in pz_rows:
-                    pz_id = pr[0]
-                    dir_edges, dir_pend = hub_edges_by_pz.get(pz_id, (320, 0))
-                    share_frac, clade_lbl = clade_pending_share.get(pz_id, (0.0350, 'Target Extremophile Clade'))
-                    rel_pending = int(round(tot_pending_frontier * share_frac)) + dir_pend
-                    rel_pct = round(share_frac * 100.0, 2)
-                    pipeline_puzzles.append({
-                        'puzzle_id': pz_id,
-                        'title': pr[1],
-                        'regime_envelope': pr[2],
-                        'target_organism_rule': pr[3],
-                        'temp_c': float(pr[4]),
-                        'ph': float(pr[5]),
-                        'slots_filled': int(pr[6]),
-                        'slots_total': int(pr[7]),
-                        'g1': bool(pr[8]),
-                        'g2': bool(pr[9]),
-                        'g3': bool(pr[10]),
-                        'g4': bool(pr[11]),
-                        'rk4_48h_yield_pct': float(pr[12]),
-                        'rk4_yield_delta_pct': float(pr[13]),
-                        'stoichiometry_balance': float(pr[14]),
-                        'status': pr[15],
-                        'missing_slot_hint': pr[16],
-                        'direct_hub_edges': dir_edges,
-                        'related_pending_edges': rel_pending,
-                        'related_pending_pct': rel_pct,
-                        'total_pending_frontier': tot_pending_frontier,
-                        'clade_frontier_label': clade_lbl,
-                        'slots': slots_by_pz.get(pz_id, []),
-                    })
-            except Exception:
-                pass
+        new_payload = {
+            'summary': summary,
+            'regime_breakdown': regime_breakdown,
+            'timeline_buckets': timeline_buckets,
+            'benchmarks': benchmarks,
+            'latest': recent_waves[0] if recent_waves else None,
+            'recent_waves': recent_waves,
+            'breakthroughs': breakthroughs,
+            'breakthrough_meta': breakthrough_meta,
+            'pipeline_gist_matrix': pipeline_gist_matrix,
+            'pipeline_puzzles': pipeline_puzzles,
+            'composite_super_pipelines': composite_super_pipelines,
+            'benein_reversion_runs': benein_reversion_runs,
+            'agent_checkpoint': agent_checkpoint,
+            'agent_hypotheses': agent_hypotheses,
+            'evolving_annotations': evolving_annotations,
+            'tpp_summary': tpp_summary,
+            'blog_posts': IDEIAME_BLOG_POSTS,
+        }
+        fin_ts = _t.perf_counter()
+        TELEMETRY_JSON_CACHE['by_since'][target_since] = {'ts': fin_ts, 'payload': new_payload}
+        TELEMETRY_JSON_CACHE['ts'] = fin_ts
+        TELEMETRY_JSON_CACHE['since'] = target_since
+        TELEMETRY_JSON_CACHE['payload'] = new_payload
+        return new_payload
 
-            composite_super_pipelines = []
-            try:
-                cur.execute("""
-                    SELECT composite_id, title, upstream_pipeline, downstream_pipeline,
-                           handoff_molecule_label, handoff_smiles, handoff_gist_props, handoff_matching_pockets,
-                           pains_clean, handoff_mode, regime_delta_summary,
-                           m5_exporter_uid, m5_exporter_org, m5_exporter_role,
-                           m6_cofactor_uid, m6_cofactor_org, m6_cofactor_role,
-                           m7_chassis_uid, m7_chassis_org, m7_chassis_role,
-                           stage1_48h_yield_pct, coupled_96h_yield_pct, coupled_yield_delta_pct, status
-                    FROM bio_composite_super_pipelines
-                    ORDER BY coupled_96h_yield_pct DESC;
-                """)
-                for cr in cur.fetchall():
-                    composite_super_pipelines.append({
-                        'composite_id': cr[0],
-                        'title': cr[1],
-                        'upstream_pipeline': cr[2],
-                        'downstream_pipeline': cr[3],
-                        'handoff_molecule_label': cr[4],
-                        'handoff_smiles': cr[5],
-                        'handoff_gist_props': int(cr[6] or 8),
-                        'handoff_matching_pockets': int(cr[7] or 0),
-                        'pains_clean': bool(cr[8]),
-                        'handoff_mode': cr[9],
-                        'regime_delta_summary': cr[10],
-                        'm5_exporter_uid': cr[11],
-                        'm5_exporter_org': cr[12],
-                        'm5_exporter_role': cr[13],
-                        'm6_cofactor_uid': cr[14],
-                        'm6_cofactor_org': cr[15],
-                        'm6_cofactor_role': cr[16],
-                        'm7_chassis_uid': cr[17],
-                        'm7_chassis_org': cr[18],
-                        'm7_chassis_role': cr[19],
-                        'stage1_48h_yield_pct': float(cr[20] or 95.0),
-                        'coupled_96h_yield_pct': float(cr[21] or 97.5),
-                        'coupled_yield_delta_pct': float(cr[22] or 96.0),
-                        'status': cr[23],
-                    })
-            except Exception:
-                pass
+    # Stale-While-Revalidate (SWR): if we already have a cached snapshot for `since_arg`,
+    # serve it immediately in <1 ms and refresh in a background thread so /telemetry is 100% load-independent!
+    if cached_entry and cached_entry.get('payload'):
+        if not TELEMETRY_JSON_CACHE.get('refreshing'):
+            TELEMETRY_JSON_CACHE['refreshing'] = True
 
-            benein_reversion_runs = []
-            try:
-                cur.execute("""
-                    SELECT reversion_id, network_name, combo_rank, combo_size,
-                           knockdown_mask, knockdown_genes, normal_basin_pct, cancer_escape_pct,
-                           mean_hamming_to_normal, reversion_score, synergy_over_subsets,
-                           steps_to_converge, final_attractor_mask, reversion_verdict,
-                           hdac2_enzref_flux, myb_kix_slim_motif
-                    FROM bio_benein_reversion_runs
-                    ORDER BY combo_rank ASC
-                    LIMIT 12;
-                """)
-                for br in cur.fetchall():
-                    benein_reversion_runs.append({
-                        'reversion_id': br[0],
-                        'network_name': br[1],
-                        'combo_rank': int(br[2]),
-                        'combo_size': int(br[3]),
-                        'knockdown_mask': int(br[4]),
-                        'knockdown_genes': br[5],
-                        'normal_basin_pct': float(br[6]),
-                        'cancer_escape_pct': float(br[7]),
-                        'mean_hamming_to_normal': float(br[8]),
-                        'reversion_score': float(br[9]),
-                        'synergy_over_subsets': float(br[10]),
-                        'steps_to_converge': int(br[11]),
-                        'final_attractor_mask': int(br[12]),
-                        'reversion_verdict': br[13],
-                        'hdac2_enzref_flux': float(br[14]),
-                        'myb_kix_slim_motif': br[15],
-                    })
-            except Exception:
-                pass
+            def _bg_refresh(s_arg):
+                try:
+                    _compute_telemetry_payload(s_arg)
+                except Exception:
+                    pass
+                finally:
+                    TELEMETRY_JSON_CACHE['refreshing'] = False
 
-    payload = {
-        'summary': summary,
-        'regime_breakdown': regime_breakdown,
-        'timeline_buckets': timeline_buckets,
-        'benchmarks': benchmarks,
-        'latest': recent_waves[0] if recent_waves else None,
-        'recent_waves': recent_waves,
-        'breakthroughs': breakthroughs,
-        'breakthrough_meta': breakthrough_meta,
-        'pipeline_gist_matrix': pipeline_gist_matrix,
-        'pipeline_puzzles': pipeline_puzzles,
-        'composite_super_pipelines': composite_super_pipelines,
-        'benein_reversion_runs': benein_reversion_runs,
-        'agent_checkpoint': agent_checkpoint,
-        'agent_hypotheses': agent_hypotheses,
-        'evolving_annotations': evolving_annotations,
-        'tpp_summary': tpp_summary,
-        'tpp_cascades': tpp_cascades,
-        'tpp_pleiotropic_hubs': tpp_pleiotropic_hubs,
-        'blog_posts': IDEIAME_BLOG_POSTS,
-    }
-    TELEMETRY_JSON_CACHE['ts'] = now_ts
-    TELEMETRY_JSON_CACHE['since'] = since_arg
-    TELEMETRY_JSON_CACHE['payload'] = payload
+            _threading.Thread(target=_bg_refresh, args=(since_arg,), daemon=True).start()
+        return jsonify(cached_entry['payload'])
+
+    payload = _compute_telemetry_payload(since_arg)
     return jsonify(payload)
 
 

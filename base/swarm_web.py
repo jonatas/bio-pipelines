@@ -1,3 +1,4 @@
+import gzip
 import os
 import json
 import time
@@ -432,6 +433,27 @@ def compute_classified_pareto_score(
     return round(max(0.5200, min(0.9945, score)), 4)
 
 
+
+def open_structure(path, encoding="utf-8", errors="replace"):
+    """A text handle for a structure file, decompressing it if it is gzip.
+
+    The AlphaFold proteome tars hold their members as .pdb.gz, so a host
+    that mirrors a release either unpacks four times the bytes it fetched
+    or cannot read what it has: one tar is 28 GiB compressed and 118 GiB
+    unpacked. Keeping them as they arrived is a quarter of the disk and a
+    quarter of the bytes per read, for a few milliseconds of gzip on a
+    file that is parsed line by line anyway.
+
+    The decision is the first two bytes and not the extension, so a file
+    whose name says one thing and whose contents say another is still read
+    correctly -- a truncated download, or a cache written by an older
+    version -- and a plain file costs one extra two-byte read.
+    """
+    with open(path, "rb") as probe:
+        if probe.read(2) == b"\x1f\x8b":
+            return gzip.open(path, mode="rt", encoding=encoding, errors=errors)
+    return open(path, mode="r", encoding=encoding, errors=errors)
+
 def compute_effective_boost(base_boost: float, anchor_gravy: float, pipeline_id: str = "ptfe-to-bioceramic") -> float:
     cls_key = PIPELINE_TO_REGIME_CLASS.get(pipeline_id, "interfacial_hydrophobic_polymer")
     if cls_key == "nuclear_chromatin_boolean_attractor":
@@ -479,14 +501,15 @@ def load_or_fallback_pdb(uniprot_id: str, role: str) -> str:
         os.path.join(STRUCTURES_DIR, f"{uniprot_id}.pdb"),
     ]
     for path in candidates:
-        if os.path.exists(path):
-            with open(path, "r") as f:
-                return f.read()
+        for candidate in (path, path + ".gz"):
+            if os.path.exists(candidate):
+                with open_structure(candidate) as f:
+                    return f.read()
 
     os.makedirs(STRUCTURES_DIR, exist_ok=True)
     cached_path = os.path.join(STRUCTURES_DIR, f"AF-{uniprot_id}.pdb")
     if os.path.exists(cached_path):
-        with open(cached_path, "r") as f:
+        with open_structure(cached_path) as f:
             return f.read()
 
     for ver in ("v6", "v4"):
