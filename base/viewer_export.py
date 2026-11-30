@@ -8,7 +8,10 @@ from rich import box
 console = Console()
 DB_URL = os.getenv("PG_BIO_URL", "postgresql://localhost:28818/bio_demo")
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-STRUCTURES_DIR = os.path.join(REPO_ROOT, "structures")
+STRUCTURES_DIR = os.path.abspath(os.path.expanduser(
+    os.getenv("BIO_PIPELINES_STRUCTURES_DIR")
+    or os.path.join(REPO_ROOT, "structures")
+))
 OUTPUT_DIR = os.path.join(REPO_ROOT, "output")
 
 
