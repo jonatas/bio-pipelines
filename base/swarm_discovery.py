@@ -836,11 +836,14 @@ def expand_3d_pocket_ranges_batch(
     batch_size: int = 12,
     min_edge_id: int = 0,
     specialist_boost: bool = False,
+    focus_pipelines: list[str] | None = None,
 ) -> tuple[int, int]:
     """
     Continuously hydrates 3D AlphaFold pockets and scores RangeFinder 9-property GiST intervals:
-    1. Leases a disjoint `[win_start, win_end)` ID window on `swarm_checkpoint.last_3d_backfill_id`
-       so multiple collaborative nodes never duplicate AlphaFold PDB downloads.
+    1. When `focus_pipelines` is empty, leases a disjoint `[win_start, win_end)` ID window on
+       `swarm_checkpoint.last_3d_backfill_id` so multiple collaborative nodes never duplicate AlphaFold PDB downloads.
+       When `focus_pipelines` is set (e.g. Solo/Pinned on an `all_aspects` node), scopes 3D pocket
+       indexing & scoring strictly to recent edges belonging to `focus_pipelines`!
     2. Incrementally scores any newly discovered edges (`od.id > min_edge_id`) where both endpoints
        already have indexed 3D pockets.
     """
@@ -848,30 +851,53 @@ def expand_3d_pocket_ranges_batch(
     pockets_added = 0
     rf_scored = 0
     pair_cap = 8 if specialist_boost else 2
-    stride = 600 if specialist_boost else 160
-    win_start, win_end = lease_disjoint_cursor_window(
-        cur,
-        "last_3d_backfill_id",
-        stride=stride,
-        min_floor=_LAST_3D_BACKFILL_ID,
-    )
-    _LAST_3D_BACKFILL_ID = max(_LAST_3D_BACKFILL_ID, win_end)
+    clean_focus = [p.strip() for p in (focus_pipelines or []) if p and p.strip()]
+    focus_pats = []
+    for fp in clean_focus:
+        focus_pats.append(f"Pipeline Scout ({fp} · %")
+        focus_pats.append(f"Puzzle Retro-Feed ({fp}%")
 
-    cur.execute("""
-        SELECT od.id, od.bait_id, od.orphan_id, od.family_name, od.confidence_score, od.vector_distance
-        FROM orphan_discoveries od
-        WHERE od.id > %s AND od.id <= %s
-          AND od.twilight_score + 0.0 >= 0.68
-          AND od.rf_score IS NULL
-          AND od.bait_id <> od.orphan_id
-        ORDER BY od.id ASC
-        LIMIT %s;
-    """, (win_start, win_end, pair_cap))
-    backfill_rows = cur.fetchall()
-    if not backfill_rows and min_edge_id > _LAST_3D_BACKFILL_ID:
-        _LAST_3D_BACKFILL_ID = min_edge_id
+    if focus_pats:
+        scan_floor = max(1, int(min_edge_id) - 35000) if min_edge_id > 0 else 1
+        cur.execute("""
+            SELECT od.id, od.bait_id, od.orphan_id, od.family_name, od.confidence_score, od.vector_distance
+            FROM orphan_discoveries od
+            WHERE od.id > %s
+              AND od.family_name LIKE ANY(%s)
+              AND (COALESCE(od.twilight_score, 0.0) >= 0.30 OR od.vector_distance <= 0.42)
+              AND od.rf_score IS NULL
+              AND od.bait_id <> od.orphan_id
+            ORDER BY od.vector_distance ASC, od.id DESC
+            LIMIT %s;
+        """, (scan_floor, focus_pats, pair_cap))
+        backfill_rows = cur.fetchall()
+    else:
+        stride = 600 if specialist_boost else 160
+        win_start, win_end = lease_disjoint_cursor_window(
+            cur,
+            "last_3d_backfill_id",
+            stride=stride,
+            min_floor=_LAST_3D_BACKFILL_ID,
+        )
+        _LAST_3D_BACKFILL_ID = max(_LAST_3D_BACKFILL_ID, win_end)
+
+        cur.execute("""
+            SELECT od.id, od.bait_id, od.orphan_id, od.family_name, od.confidence_score, od.vector_distance
+            FROM orphan_discoveries od
+            WHERE od.id > %s AND od.id <= %s
+              AND od.twilight_score + 0.0 >= 0.68
+              AND od.rf_score IS NULL
+              AND od.bait_id <> od.orphan_id
+            ORDER BY od.id ASC
+            LIMIT %s;
+        """, (win_start, win_end, pair_cap))
+        backfill_rows = cur.fetchall()
+        if not backfill_rows and min_edge_id > _LAST_3D_BACKFILL_ID:
+            _LAST_3D_BACKFILL_ID = min_edge_id
+
     for row_id, b_id, o_id, fam, conf, v_dist in backfill_rows:
-        _LAST_3D_BACKFILL_ID = max(_LAST_3D_BACKFILL_ID, int(row_id))
+        if not focus_pats:
+            _LAST_3D_BACKFILL_ID = max(_LAST_3D_BACKFILL_ID, int(row_id))
         pockets_added += _ensure_3d_pocket_indexed(cur, b_id)
         pockets_added += _ensure_3d_pocket_indexed(cur, o_id)
         cur.execute("""
@@ -1075,23 +1101,40 @@ def expand_tpp_microprotein_knockouts_batch(
     batch_size: int = 16,
     min_edge_id: int = 0,
     specialist_boost: bool = False,
+    focus_pipelines: list[str] | None = None,
 ) -> int:
     """
     In-Silico Thermal Proteome Profiling (TPP / CETSA-MS) Microprotein Disruption Engine:
     Leases a disjoint `[win_start, win_end)` ID window on `swarm_checkpoint.last_tpp_backfill_id`
-    so multiple collaborative nodes never duplicate microprotein knockout cascade evaluations.
+    (or scopes directly to recent edges of `focus_pipelines` when focused on specific pipelines).
     """
     global _LAST_TPP_BACKFILL_ID
-    stride = max(batch_size * 16, 480) if specialist_boost else max(batch_size * 6, 160)
-    win_start, win_end = lease_disjoint_cursor_window(
-        cur,
-        "last_tpp_backfill_id",
-        stride=stride,
-        min_floor=_LAST_TPP_BACKFILL_ID,
-    )
-    _LAST_TPP_BACKFILL_ID = max(_LAST_TPP_BACKFILL_ID, win_end)
+    clean_focus = [p.strip() for p in (focus_pipelines or []) if p and p.strip()]
+    focus_pats = []
+    for fp in clean_focus:
+        focus_pats.append(f"Pipeline Scout ({fp} · %")
+        focus_pats.append(f"Puzzle Retro-Feed ({fp}%")
 
-    cur.execute("""
+    if focus_pats:
+        win_start = max(1, int(min_edge_id) - 35000) if min_edge_id > 0 else 1
+        win_end = int(min_edge_id) + 50000 if min_edge_id > 0 else 999999999
+        max_vdist = 0.48
+        fam_filter_sql = "AND od.family_name LIKE ANY(%s)"
+        query_params = (win_start, win_end, focus_pats, max_vdist, batch_size * 4)
+    else:
+        stride = max(batch_size * 16, 480) if specialist_boost else max(batch_size * 6, 160)
+        win_start, win_end = lease_disjoint_cursor_window(
+            cur,
+            "last_tpp_backfill_id",
+            stride=stride,
+            min_floor=_LAST_TPP_BACKFILL_ID,
+        )
+        _LAST_TPP_BACKFILL_ID = max(_LAST_TPP_BACKFILL_ID, win_end)
+        max_vdist = 0.24
+        fam_filter_sql = ""
+        query_params = (win_start, win_end, max_vdist, batch_size * 4)
+
+    cur.execute(f"""
         WITH candidate_pairs AS MATERIALIZED (
             SELECT
                 od.id AS edge_id,
@@ -1116,8 +1159,9 @@ def expand_tpp_microprotein_knockouts_batch(
             JOIN proteins p1 ON p1.uniprot_id = od.bait_id
             JOIN proteins p2 ON p2.uniprot_id = od.orphan_id
             WHERE od.id > %s AND od.id <= %s
+              {fam_filter_sql}
               AND od.bait_id <> od.orphan_id
-              AND od.vector_distance <= 0.24
+              AND od.vector_distance <= %s
               AND (
                   (length(p1.sequence) BETWEEN 15 AND 150 AND length(p2.sequence) >= 120)
                   OR
@@ -1249,12 +1293,13 @@ def expand_tpp_microprotein_knockouts_batch(
         FROM tpp_eval te
         ON CONFLICT DO NOTHING
         RETURNING edge_id;
-    """, (win_start, win_end, batch_size * 4))
+    """, query_params)
     inserted_rows = cur.fetchall()
-    if inserted_rows:
-        _LAST_TPP_BACKFILL_ID = max(_LAST_TPP_BACKFILL_ID, max(int(r[0]) for r in inserted_rows))
-    elif min_edge_id > _LAST_TPP_BACKFILL_ID:
-        _LAST_TPP_BACKFILL_ID = min_edge_id
+    if not focus_pats:
+        if inserted_rows:
+            _LAST_TPP_BACKFILL_ID = max(_LAST_TPP_BACKFILL_ID, max(int(r[0]) for r in inserted_rows))
+        elif min_edge_id > _LAST_TPP_BACKFILL_ID:
+            _LAST_TPP_BACKFILL_ID = min_edge_id
     return len(inserted_rows)
 
 
@@ -1613,6 +1658,15 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                         LIMIT %s
                     ) p ON TRUE
                     WHERE (p.embedding <=> pp.embedding) <= %s
+                      AND (
+                          NOT %s
+                          OR split_part(split_part(p.name, 'OS=', 2), ' ', 1) = ANY(ARRAY[
+                              'Homo', 'Mus', 'Rattus', 'Gallus', 'Danio', 'Xenopus',
+                              'Pan', 'Macaca', 'Pongo', 'Bos', 'Canis', 'Sus', 'Equus',
+                              'Oryctolagus', 'Cricetulus', 'Mesocricetus', 'Callithrix',
+                              'Drosophila', 'Caenorhabditis', 'Saccharomyces', 'Schizosaccharomyces', 'Dictyostelium'
+                          ])
+                      )
                       AND NOT EXISTS (
                           SELECT 1 FROM existing_edges ee
                           WHERE ee.orphan_id = p.uniprot_id
@@ -1623,6 +1677,7 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                 scored AS (
                     SELECT
                         rn.*,
+                        ROW_NUMBER() OVER (ORDER BY rn.dist ASC) AS nb_rn,
                         EXISTS (
                             SELECT 1 FROM orphan_discoveries b
                             WHERE b.bait_id = rn.o_id
@@ -1651,7 +1706,7 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                     sc.o_id,
                     sc.o_org,
                     sc.dist,
-                    CASE WHEN sc.target_already_expanded THEN 'Explored' ELSE 'Pending' END,
+                    CASE WHEN sc.target_already_expanded OR (%s AND sc.nb_rn > 2) THEN 'Explored' ELSE 'Pending' END,
                     ROUND((0.7 * (1.0 - sc.dist) + 0.3 * sc.icomp)::numeric, 4),
                     ROUND((sc.sw_sim * 100.0)::numeric, 1),
                     CASE WHEN sc.sw_sim BETWEEN 0.12 AND 0.95 THEN
@@ -1669,10 +1724,12 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                 current_node,
                 current_node,
                 hnsw_candidate_window,
-                0.58 if str(family_name or "").startswith("Pipeline Scout (") else 0.25,
+                0.42 if str(family_name or "").startswith("Pipeline Scout (") else 0.25,
+                str(family_name or "").startswith("Pipeline Scout (kaist-colorectal-cancer-reversion"),
                 neighbor_limit,
                 _MAX_OUT_DEGREE,
                 family_name,
+                str(family_name or "").startswith("Pipeline Scout ("),
             ))
             inserted = cur.rowcount
 
@@ -1723,7 +1780,7 @@ def _query_focused_pipeline_frontier_counts(conn: psycopg.Connection, target_pip
                             WHERE status = 'Pending' AND family_name LIKE 'Pipeline Scout (%%'
                               AND family_name LIKE %s
                             ORDER BY vector_distance ASC, id ASC
-                            LIMIT 500
+                            LIMIT 25000
                         ) sp
                     ) + (
                         SELECT COUNT(*) FROM (
@@ -1731,7 +1788,7 @@ def _query_focused_pipeline_frontier_counts(conn: psycopg.Connection, target_pip
                             WHERE status = 'Pending' AND family_name LIKE 'Puzzle Retro-Feed (%%'
                               AND family_name LIKE %s
                             ORDER BY vector_distance ASC, id ASC
-                            LIMIT 500
+                            LIMIT 10000
                         ) pr
                     ) AS pend_cnt,
                     (
@@ -2180,16 +2237,18 @@ def run_adaptive_swarm(
 
                 wave_start_max_id = last_max_id
                 with admin_conn.cursor() as cur:
-                    if active_aspect == "all_aspects" and not wave_focus_pipes:
+                    if active_aspect == "all_aspects":
                         p_add, rf_sc = expand_3d_pocket_ranges_batch(
                             cur,
                             batch_size=prof["pocket_batch"],
                             min_edge_id=last_max_id,
+                            focus_pipelines=wave_focus_pipes,
                         )
                         tpp_sc = expand_tpp_microprotein_knockouts_batch(
                             cur,
                             batch_size=prof["pocket_batch"],
                             min_edge_id=last_max_id,
+                            focus_pipelines=wave_focus_pipes,
                         )
                     cur.execute("SELECT COALESCE(MAX(id), %s) FROM orphan_discoveries;", (last_max_id,))
                     last_max_id = cur.fetchone()[0]

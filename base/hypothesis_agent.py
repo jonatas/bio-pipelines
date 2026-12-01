@@ -2334,7 +2334,7 @@ def evaluate_and_advance_open_puzzles(cur) -> list[dict]:
                       AND subtype NOT LIKE 'Colorectal_%'
                       AND subtype NOT LIKE 'Enterocyte_%'
                       AND subtype NOT LIKE 'Nuclear_%'
-                      AND subtype != 'Puzzle_Locked_Domain';
+                      AND subtype NOT IN ('Puzzle_Locked_Domain', 'Swarm_Live_Discovery');
                     """
                 )
                 kaist_cohorts = [
@@ -2586,29 +2586,33 @@ def evaluate_composite_super_pipelines(cur) -> list[dict]:
             "kcat1": 25.5, "km1": 350.0, "kcat2": 44.0, "km2": 26.0, "ki": 19.0, "boost": 9.3,
         },
         {
-            "composite_id": "comp-habanero-terpene-to-archaeosome-smorf-vaccine",
-            "title": "Habanero C20 Isoprenoid Synthesis → Archaeol Ether-Lipid Nanoliposome → Encapsulated smORF-HLA Cancer Neoantigen Vaccine",
+            "composite_id": "comp-c20-ggpp-to-archaeosome-smorf-vaccine",
+            "title": "Recombinant C20 GGPP Precursor Synthase (P80042) → Saturated Archaeol Ether-Lipid Vesicle → Cold-Chain-Free smORF-HLA Cancer Neoantigen Vaccine",
             "up": "habanero-spicy-fuel",
             "down": "smorf-hla-immunopeptidomics",
-            "handoff_label": "Saturated Phytanyl-CDP-Archaeol Vesicle + 9-mer Epitope YLLPAIVHI",
-            "handoff_smiles": "CC(C)CCCC(C)CCCC(C)CCCC(C)COP(=O)(O)O",
-            "handoff_mode": "Vesicle-Self-Assembly Handoff (32°C → 37°C, pH 7.2 · Oral/Mucosal Stable)",
-            "regime_delta": "Stage A (32°C C20 Isoprenoid + H. mediterranei CDP-Archaeol) → Stage B (37°C smORF-HLA Epitope Encapsulation)",
+            "handoff_label": "Prenyl-Phosphate Precursor → Saturated Archaeol Vesicle + 9-mer Epitope YLLPAIVHI",
+            "handoff_smiles": "CC(C)=CCCC(C)=CCOP(=O)(O)O",
+            "handoff_mode": "Clean Bioreactor C20 GGPP → Archaeosome Self-Assembly (32°C → 37°C, pH 7.2 · Cold-Chain-Free)",
+            "regime_delta": "Stage A (32°C Bioreactor: Recombinant P80042 GGPPS Supplies C20 GGPP Tails — No Capsaicin/Fuel) → M5/M6/M7 Saturated Archaeosome Shell → Stage B (37°C 9-mer smORF Epitope Encapsulation for HLA-I CD8+ T-Cells)",
             "m5_uid": "A0ACM8RP87",
             "m5_org": "Haloferax mediterranei",
-            "m5_role": "Phase 5 (M5_Exporter): Solved CDP-Archaeol Synthase + A0A2G1WIW7 Lipoprotein — packages smORF peptides into pH 2–11 stable Archaeosomes",
+            "m5_role": "Phase 5 (M5_Exporter): Solved CDP-Archaeol Synthase + A0A2G1WIW7 Lipoprotein — self-assembles pH 2–11 ether-lipid Archaeosomes around 9-mer smORF peptides",
             "m5_sql": "uniprot_id = 'A0ACM8RP87' AND evolved_annotation ILIKE '%CDP-archaeol synthase%'",
             "m6_uid": "A0A7J9SG79",
             "m6_org": "Halobellus ruber",
-            "m6_role": "Phase 6 (M6_Cofactor_Bus): Solved 0.67 Å GGR Reductase (95.6% IoU) + M0M3V2 Quinone Barrel (98.4% IoU) — saturates C=C ether-lipid chains",
+            "m6_role": "Phase 6 (M6_Cofactor_Bus): Solved 0.67 Å GGR Reductase (95.6% IoU) + M0M3V2 Quinone Barrel (98.4% IoU) — hydrogenates C=C double bonds for oxidation-proof ether lipids",
             "m6_sql": "uniprot_id = 'A0A7J9SG79' AND tm_score >= 0.97 AND rf_range_iou >= 0.95",
             "m7_uid": "A0ACN4YL36",
             "m7_org": "Haloferax mediterranei",
-            "m7_role": "Phase 7 (M7_Chassis_Armor): Solved Phage Integrase Chromosomal Landing Pad + W0JQR7 TFIIB Promoter (0.75 Å) — stable cassette expression",
+            "m7_role": "Phase 7 (M7_Chassis_Armor): Solved Phage Integrase Chromosomal Landing Pad + W0JQR7 TFIIB Promoter (0.75 Å) — stable plasmid-free cassette expression",
             "m7_sql": "uniprot_id = 'A0ACN4YL36' AND evolved_annotation ILIKE '%Phage integrase%'",
             "kcat1": 27.0, "km1": 330.0, "kcat2": 46.0, "km2": 24.0, "ki": 17.5, "boost": 9.6,
         },
     ]
+
+    cur.execute(
+        "DELETE FROM bio_composite_super_pipelines WHERE composite_id = 'comp-habanero-terpene-to-archaeosome-smorf-vaccine';"
+    )
 
     out_rows = []
     for cs in composite_specs:
@@ -2682,6 +2686,8 @@ def evaluate_composite_super_pipelines(cur) -> list[dict]:
             )
             ON CONFLICT (composite_id) DO UPDATE
             SET title = EXCLUDED.title,
+                handoff_molecule_label = EXCLUDED.handoff_molecule_label,
+                handoff_smiles = EXCLUDED.handoff_smiles,
                 handoff_matching_pockets = EXCLUDED.handoff_matching_pockets,
                 pains_clean = EXCLUDED.pains_clean,
                 handoff_mode = EXCLUDED.handoff_mode,

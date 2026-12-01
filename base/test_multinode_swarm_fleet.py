@@ -14,6 +14,8 @@ from base.swarm_policy import (
     VALID_WORKER_CEILINGS,
     claim_policy_weighted_wave_nodes,
     ensure_swarm_policy_tables,
+    get_swarm_policy_state,
+    graduate_pipeline_discoveries_to_atlas,
     lease_disjoint_cursor_window,
     register_or_heartbeat_research_node,
     release_node_lease,
@@ -32,11 +34,23 @@ class TestMultiNodeSwarmFleet(unittest.TestCase):
             cur.execute("SELECT last_3d_backfill_id FROM swarm_checkpoint WHERE id = 1;")
             row = cur.fetchone()
             self.orig_3d_cursor = int(row[0] or 1) if row else 1
-        # Ensure balanced active policy so shared-pool nodes have active pipelines to claim
+            cur.execute(
+                "SELECT solo_pipeline_id, fallback_share_pct, fallback_max_workers, saved_weights_json::text FROM swarm_global_policy WHERE id = 1;"
+            )
+            self.orig_global_pol = cur.fetchone()
+            cur.execute(
+                "SELECT pipeline_id, weight, is_paused, is_hidden FROM swarm_pipeline_policies;"
+            )
+            self.orig_pipe_pols = cur.fetchall()
+        # Ensure balanced active policy during test so shared-pool nodes have active pipelines to claim
         update_swarm_policy(self.conn, {"action": "preset", "preset": "balanced"})
         self.client = app.test_client()
 
     def tearDown(self):
+        test_nids = (
+            'test-node-kaist', 'test-node-pool', 'test-node-cfg',
+            'test-node-rolebal', 'cli-test-kaist', 'cli-test-3d', 'cli-test-tpp',
+        )
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -45,19 +59,37 @@ class TestMultiNodeSwarmFleet(unittest.TestCase):
                 FROM swarm_node_leases snl
                 WHERE od.orphan_id = snl.orphan_id
                   AND od.status = 'Exploring'
-                  AND snl.node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg', 'cli-test-kaist', 'cli-test-3d', 'cli-test-tpp');
-                """
+                  AND snl.node_id = ANY(%s);
+                """,
+                (list(test_nids),),
             )
-            cur.execute(
-                "DELETE FROM swarm_node_leases WHERE node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg', 'cli-test-kaist', 'cli-test-3d', 'cli-test-tpp');"
-            )
-            cur.execute(
-                "DELETE FROM swarm_research_nodes WHERE node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg', 'cli-test-kaist', 'cli-test-3d', 'cli-test-tpp');"
-            )
+            cur.execute("DELETE FROM swarm_node_leases WHERE node_id = ANY(%s);", (list(test_nids),))
+            cur.execute("DELETE FROM swarm_research_nodes WHERE node_id = ANY(%s);", (list(test_nids),))
             cur.execute(
                 "UPDATE swarm_checkpoint SET last_3d_backfill_id = %s WHERE id = 1;",
                 (self.orig_3d_cursor,),
             )
+            if self.orig_global_pol:
+                cur.execute(
+                    """
+                    UPDATE swarm_global_policy
+                    SET solo_pipeline_id = %s,
+                        fallback_share_pct = %s,
+                        fallback_max_workers = %s,
+                        saved_weights_json = %s::jsonb
+                    WHERE id = 1;
+                    """,
+                    self.orig_global_pol,
+                )
+            for pid, w, ip, ih in self.orig_pipe_pols:
+                cur.execute(
+                    """
+                    UPDATE swarm_pipeline_policies
+                    SET weight = %s, is_paused = %s, is_hidden = %s
+                    WHERE pipeline_id = %s;
+                    """,
+                    (w, ip, ih, pid),
+                )
         self.conn.close()
 
     def test_governor_scales_to_24w_and_32w_with_node_ceilings(self):
@@ -365,6 +397,67 @@ class TestMultiNodeSwarmFleet(unittest.TestCase):
         self.assertIn("ptfe-to-bioceramic", out_p)
         self.assertNotIn("BENEIN", out_p)
         self.assertNotIn("Evolving Dark-Proteome", out_p)
+
+    def test_balanced_m1_m2_role_proportions_and_kaist_graduation_hygiene(self):
+        # 1. Pinned KAIST wave must claim BOTH M1_Anchor and M2_Scissor in balanced proportion (never 100% M1 / 0% M2)
+        nodes_k, _ = claim_policy_weighted_wave_nodes(
+            self.conn,
+            steps_per_wave=12,
+            max_out_degree=128,
+            node_id="test-node-rolebal",
+            assigned_pipelines=["kaist-colorectal-cancer-reversion"],
+        )
+        m1_cnt = sum(1 for r in nodes_k if "M1_Anchor" in str(r[1]))
+        m2_cnt = sum(1 for r in nodes_k if "M2_Scissor" in str(r[1]))
+        self.assertGreaterEqual(m1_cnt, 4, f"Expected balanced M1_Anchor share, got {m1_cnt} vs M2={m2_cnt}")
+        self.assertGreaterEqual(m2_cnt, 4, f"Expected balanced M2_Scissor share, got {m2_cnt} vs M1={m1_cnt}")
+
+        # 2. Balanced multi-pipeline pool wave must span multiple pipelines without KAIST crowding out siblings
+        nodes_pool, _ = claim_policy_weighted_wave_nodes(
+            self.conn,
+            steps_per_wave=32,
+            max_out_degree=128,
+            node_id="test-node-pool",
+            assigned_pipelines=None,
+        )
+        distinct_fams = {
+            str(r[1]).split(" ·", 1)[0]
+            for r in nodes_pool
+            if str(r[1]).startswith(("Pipeline Scout (", "Puzzle Retro-Feed ("))
+        }
+        self.assertGreaterEqual(
+            len(distinct_fams),
+            3,
+            f"Balanced multi-pipeline wave must span >= 3 pipelines, got {distinct_fams}",
+        )
+
+        # 3. KAIST graduation must block prokaryotic plant-pathogen drift and match exact bio_domain_atlas count
+        grad_blocked = graduate_pipeline_discoveries_to_atlas(
+            self.conn,
+            max_per_wave=4,
+            explored_nodes=[
+                (
+                    "B0RLE5",
+                    "Pipeline Scout (kaist-colorectal-cancer-reversion · M1_Anchor)",
+                    "Xanthomonas campestris pv. campestris (strain B100)",
+                    0.35,
+                )
+            ],
+        )
+        self.assertEqual(grad_blocked, 0, "Prokaryotic Xanthomonas TonB must not graduate into KAIST")
+
+        pol = get_swarm_policy_state(self.conn, include_frontier_counts=True)
+        kaist_pol = next(p for p in pol["pipelines"] if p["pipeline_id"] == "kaist-colorectal-cancer-reversion")
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM bio_domain_atlas
+                WHERE pipeline_family = 'kaist-colorectal-cancer-reversion'
+                  AND subtype = 'Swarm_Live_Discovery';
+                """
+            )
+            exact_atlas = int(cur.fetchone()[0] or 0)
+        self.assertEqual(kaist_pol["graduated_count"], exact_atlas)
 
 
 if __name__ == "__main__":
