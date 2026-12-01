@@ -1839,6 +1839,8 @@ HTML_TEMPLATE = """
                 top = Math.max(pad, Math.min(top, vh - tipH - pad));
             }
 
+            tooltipEl.style.position = 'fixed';
+            tooltipEl.style.positionAnchor = 'none';
             tooltipEl.style.inset = 'auto';
             tooltipEl.style.right = 'auto';
             tooltipEl.style.bottom = 'auto';
@@ -2059,10 +2061,38 @@ HTML_TEMPLATE = """
 
             let option = {
                 tooltip: {
-                    position: 'top',
-                    backgroundColor: 'rgba(2,6,23,0.95)',
+                    confine: true,
+                    appendToBody: true,
+                    backgroundColor: 'rgba(2,6,23,0.96)',
                     borderColor: '#38bdf8',
                     textStyle: { color: '#fff', fontSize: 12 },
+                    extraCssText: 'max-width: min(410px, calc(100vw - 24px)); white-space: normal; word-break: break-word; line-height: 1.45; box-shadow: 0 14px 36px rgba(0,0,0,0.85); z-index: 9999;',
+                    position: function(point, params, dom, rect, size) {
+                        const viewW = size.viewSize[0];
+                        const viewH = size.viewSize[1];
+                        const boxW = size.contentSize[0] || 360;
+                        const boxH = size.contentSize[1] || 84;
+                        const pad = 12;
+                        const chartRect = heatmapChart.getDom().getBoundingClientRect();
+                        const winW = window.innerWidth || viewW;
+                        const winH = window.innerHeight || viewH;
+                        let x = point[0] + 14;
+                        if (chartRect.left + x + boxW + pad > winW) {
+                            x = point[0] - boxW - 14;
+                        }
+                        const minX = Math.max(pad, pad - chartRect.left);
+                        const maxX = Math.min(viewW - boxW - pad, winW - chartRect.left - boxW - pad);
+                        x = Math.max(minX, Math.min(x, maxX));
+
+                        let y = point[1] - boxH - 12;
+                        if (chartRect.top + y < pad) {
+                            y = point[1] + 16;
+                        }
+                        const minY = Math.max(pad, pad - chartRect.top);
+                        const maxY = Math.min(viewH - boxH - pad, winH - chartRect.top - boxH - pad);
+                        y = Math.max(minY, Math.min(y, maxY));
+                        return [x, y];
+                    },
                     formatter: function(params) {
                         let s = data.scissors[params.value[0]];
                         let a = data.anchors[params.value[1]];
@@ -2271,15 +2301,23 @@ HTML_TEMPLATE = """
                     let option = {
                         tooltip: {
                             trigger: 'axis',
-                            backgroundColor: 'rgba(2,6,23,0.95)',
+                            confine: true,
+                            appendToBody: true,
+                            backgroundColor: 'rgba(2,6,23,0.96)',
                             borderColor: '#38bdf8',
-                            textStyle: { color: '#fff', fontSize: 12 }
+                            textStyle: { color: '#fff', fontSize: 11.5 },
+                            extraCssText: 'max-width: min(440px, calc(100vw - 24px)); white-space: normal; word-break: break-word; box-shadow: 0 14px 36px rgba(0,0,0,0.85); z-index: 9999;'
                         },
                         legend: {
-                            top: 0,
+                            type: 'scroll',
+                            top: 2,
+                            left: 8,
+                            right: 8,
+                            pageIconColor: '#38bdf8',
+                            pageTextStyle: { color: '#cbd5e1' },
                             textStyle: { color: '#cbd5e1', fontSize: 10.5 }
                         },
-                        grid: { top: '16%', bottom: '12%', left: '7%', right: '7%' },
+                        grid: { top: '20%', bottom: '12%', left: '8%', right: '5%' },
                         xAxis: {
                             type: 'category',
                             data: res.time_hr,

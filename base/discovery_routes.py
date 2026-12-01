@@ -298,10 +298,38 @@ HTML_TEMPLATE = """
 
                     let option = {
                         tooltip: {
-                            position: 'top',
-                            backgroundColor: 'rgba(2, 6, 23, 0.95)',
+                            confine: true,
+                            appendToBody: true,
+                            backgroundColor: 'rgba(2, 6, 23, 0.96)',
                             borderColor: '#38bdf8',
                             textStyle: { color: '#fff', fontSize: 12 },
+                            extraCssText: 'max-width: min(410px, calc(100vw - 24px)); white-space: normal; word-break: break-word; line-height: 1.45; box-shadow: 0 14px 36px rgba(0,0,0,0.85); z-index: 9999;',
+                            position: function(point, params, dom, rect, size) {
+                                const viewW = size.viewSize[0];
+                                const viewH = size.viewSize[1];
+                                const boxW = size.contentSize[0] || 360;
+                                const boxH = size.contentSize[1] || 115;
+                                const pad = 12;
+                                const chartRect = chart.getDom().getBoundingClientRect();
+                                const winW = window.innerWidth || viewW;
+                                const winH = window.innerHeight || viewH;
+                                let x = point[0] + 14;
+                                if (chartRect.left + x + boxW + pad > winW) {
+                                    x = point[0] - boxW - 14;
+                                }
+                                const minX = Math.max(pad, pad - chartRect.left);
+                                const maxX = Math.min(viewW - boxW - pad, winW - chartRect.left - boxW - pad);
+                                x = Math.max(minX, Math.min(x, maxX));
+
+                                let y = point[1] - boxH - 12;
+                                if (chartRect.top + y < pad) {
+                                    y = point[1] + 16;
+                                }
+                                const minY = Math.max(pad, pad - chartRect.top);
+                                const maxY = Math.min(viewH - boxH - pad, winH - chartRect.top - boxH - pad);
+                                y = Math.max(minY, Math.min(y, maxY));
+                                return [x, y];
+                            },
                             formatter: function(params) {
                                 let n1 = data.nodes[params.value[0]];
                                 let n2 = data.nodes[params.value[1]];
@@ -3850,6 +3878,17 @@ def _classify_element_type(organism, family_name, pi_val, gravy_val):
 
 
 IDEIAME_BLOG_POSTS = [
+    {
+        'date': '2026-11-30',
+        'slug': 'zero-etl-structural-bioinformatics-acid-3d-spatial-sparse-attention-postgresql-pg-bio',
+        'url': 'https://ideia.me/zero-etl-structural-bioinformatics-acid-3d-spatial-sparse-attention-postgresql-pg-bio',
+        'title': 'Zero-ETL Structural Bioinformatics: Why Open Drug Discovery Needs ACID-Compliant 3D Spatial, Sparse Attention & Zero-TOAST Types Inside PostgreSQL',
+        'pair': ['A0ABD6AX71', 'M0AE48'],
+        'pipeline': 'cyanide-mine-tailings',
+        'arena_url': '/compare?node1=A0ABD6AX71&node2=M0AE48&preset=rangefinder',
+        'compare_url': '/compare?node1=A0ABD6AX71&node2=M0AE48&preset=rangefinder',
+        'cards_url': '/cards?hub=A0ABD6AX71&challenger=M0AE48',
+    },
     {
         'date': '2026-11-30',
         'slug': 'allosteric-orthosteric-widest-path-pgal-cache-pg-bio',
