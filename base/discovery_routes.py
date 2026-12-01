@@ -5209,6 +5209,118 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             border-color: #fde047 !important;
             box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.45), 0 12px 28px rgba(0, 0, 0, 0.65) !important;
         }
+        /* Swarm Policy & Resource Allocator Controls (modern-web-guidance: switch, slider, responsive-table) */
+        input[type="checkbox"][switch] {
+            accent-color: #38bdf8;
+            margin: 0;
+            cursor: pointer;
+        }
+        input[type="checkbox"][switch]:focus-visible {
+            outline: 3px solid #38bdf8;
+            outline-offset: 4px;
+        }
+        input[type="range"].pol-range {
+            --slider-track-size: 0.44rem;
+            --slider-thumb-size: 1.05rem;
+            --slider-track-radius: 999px;
+            --slider-thumb-radius: 50%;
+            --slider-track-color: #334155;
+            --slider-fill-color: #38bdf8;
+            --slider-thumb-color: var(--slider-fill-color);
+            --slider-direction: to right;
+            --attr-min: attr(min type(<number>), 0);
+            --attr-max: attr(max type(<number>), 100);
+            --control-value: attr(value type(<number>), 50);
+            --slider-progress: calc(progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%);
+            appearance: none;
+            inline-size: 130px;
+            block-size: 2rem;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            cursor: pointer;
+            vertical-align: middle;
+        }
+        input[type="range"].pol-range:dir(rtl) {
+            --slider-direction: to left;
+        }
+        @supports not (opacity: progress(1, 0, 100)) {
+            input[type="range"].pol-range {
+                --slider-progress: calc(
+                    (var(--control-value) - var(--attr-min)) /
+                    (var(--attr-max) - var(--attr-min)) * 100%
+                );
+            }
+        }
+        input[type="range"].pol-range::-webkit-slider-runnable-track {
+            block-size: var(--slider-track-size);
+            border: 0;
+            border-radius: var(--slider-track-radius);
+            background: linear-gradient(
+                var(--slider-direction),
+                var(--slider-fill-color) var(--slider-progress),
+                var(--slider-track-color) var(--slider-progress)
+            );
+        }
+        input[type="range"].pol-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            inline-size: var(--slider-thumb-size);
+            block-size: var(--slider-thumb-size);
+            margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+            border: 0;
+            border-radius: var(--slider-thumb-radius);
+            background: var(--slider-thumb-color);
+        }
+        input[type="range"].pol-range::-moz-range-track {
+            block-size: var(--slider-track-size);
+            border: 0;
+            border-radius: var(--slider-track-radius);
+            background: var(--slider-track-color);
+        }
+        input[type="range"].pol-range::-moz-range-progress {
+            block-size: var(--slider-track-size);
+            border-radius: var(--slider-track-radius);
+            background: var(--slider-fill-color);
+        }
+        input[type="range"].pol-range::-moz-range-thumb {
+            inline-size: var(--slider-thumb-size);
+            block-size: var(--slider-thumb-size);
+            border: 0;
+            border-radius: var(--slider-thumb-radius);
+            background: var(--slider-thumb-color);
+        }
+        input[type="range"].pol-range:focus-visible {
+            outline: 2px solid var(--slider-fill-color);
+            outline-offset: 4px;
+        }
+        .pol-share-bar {
+            inline-size: 72px;
+            block-size: 7px;
+            background: #1e293b;
+            border-radius: 999px;
+            overflow: hidden;
+            display: inline-block;
+            vertical-align: middle;
+            margin-inline-end: 6px;
+        }
+        .pol-share-fill {
+            block-size: 100%;
+            background: linear-gradient(90deg, #38bdf8, #34d399);
+            border-radius: 999px;
+        }
+        .pol-switch-lbl {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: #e2e8f0;
+            cursor: pointer;
+            white-space: nowrap;
+        }
     </style>
 </head>
 <body>
@@ -5297,6 +5409,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 <a class="tel-metric-link kpi-delta" id="kpi-gov-workers" href="#regimes-section" title="Click to jump to Power Regime Breakdown">--</a>
                 <a class="tel-metric-link kpi-sub" id="kpi-gov-idle" href="/telemetry?format=json" target="_blank" title="Click to inspect raw governor JSON telemetry">--</a>
                 <div class="kpi-quick-jumps">
+                    <a class="kpi-pill-link" style="border-color:#fde047;color:#fde047;" href="#policy-allocator-section">🎛️ Policy Allocator</a>
                     <a class="kpi-pill-link" href="#live-waves-section">📈 Live Waves</a>
                     <a class="kpi-pill-link" href="#regimes-section">⚡ Regimes</a>
                 </div>
@@ -5333,6 +5446,72 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     <a class="kpi-pill-link" href="/discovery?limit=tpp-knockout-40">🔥 TPP Heatmap</a>
                 </div>
             </article>
+        </section>
+
+        <!-- User-Steered Swarm Policy & Pipeline Resource Allocator -->
+        <section class="breakthrough-panel" id="policy-allocator-section" aria-label="Swarm Policy and Pipeline Resource Allocator">
+            <div tabindex="0" role="region" aria-labelledby="policy-allocator-caption" class="table-wrapper" style="max-block-size: min(640px, 82vh);">
+                <table class="tel-table" style="--label-2:'Priority Weight'; --label-3:'Live Wave Share'; --label-4:'Matrix Frontier'; --label-5:'Swarm Scouting'; --label-6:'Focus &amp; Visibility';">
+                    <caption id="policy-allocator-caption">
+                        <div class="caption-bar">
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                <span style="font-weight:800;color:#fde047;">🎛️ Swarm Policy &amp; Pipeline Resource Allocator (Zero-Random Weighted Discovery)</span>
+                                <span id="pol-summary-pill" style="background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#34d399;padding:2px 9px;border-radius:999px;font-size:0.72rem;font-family:ui-monospace,monospace;">Loading policy…</span>
+                                <span id="pol-live-status" aria-live="polite" style="font-size:0.73rem;color:#38bdf8;font-weight:700;"></span>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <button type="button" class="bt-preset-btn" onclick="applyPolicyPreset('balanced')" title="Balanced weights across active Compiled 4/4 Pipelines &amp; Open Puzzles + 10% Guided Substrate Fallback">⚖️ Balanced</button>
+                                <button type="button" class="bt-preset-btn" style="border-color:#10b981;color:#34d399;" onclick="applyPolicyPreset('zero_fallback')" title="100% strictly active pipelines (0% fallback; 0W idle pause if all paused)">🎯 100% Active Only (0% Fallback)</button>
+                                <button type="button" class="bt-preset-btn" style="border-color:#c084fc;color:#e9d5ff;" onclick="applyPolicyPreset('open_puzzles_sprint')" title="Boost Open 2/4 &amp; 3/4 Puzzles to 90 weight">🧩 Open Puzzles Sprint</button>
+                                <button type="button" class="bt-preset-btn" style="border-color:#f43f5e;color:#fb7185;" onclick="applyPolicyPreset('pause_all')" title="Pause all pipelines and enter 0W Idle Sleep">⏸ Pause Swarm (0W)</button>
+                            </div>
+                        </div>
+                        <div id="pol-solo-banner" style="display:none;margin-top:8px;padding:8px 12px;background:rgba(250,204,21,0.14);border:1px solid #facc15;border-radius:8px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:0.78rem;">
+                            <span id="pol-solo-text" style="color:#fde047;font-weight:800;">🎯 SOLO FOCUS ACTIVE</span>
+                            <div style="display:flex;gap:8px;align-items:center;">
+                                <a id="pol-solo-watch-link" href="/" class="tel-btn" style="padding:3px 10px;font-size:0.73rem;border-color:#fde047;color:#fde047;">📊 Watch Live Matrix ↗</a>
+                                <button type="button" class="tel-btn" style="padding:3px 10px;font-size:0.73rem;border-color:#38bdf8;color:#38bdf8;" onclick="clearSoloFocus()">↺ Restore Multi-Pipeline Weights</button>
+                            </div>
+                        </div>
+                        <div style="margin-top:8px;padding:8px 12px;background:#070e1c;border:1px solid #1e293b;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;font-size:0.75rem;font-weight:500;">
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                <label for="pol-fb-slider" style="color:#cbd5e1;font-weight:700;">🛡️ Guided Substrate/M-CSA Fallback Cap (0% Random):</label>
+                                <input type="range" id="pol-fb-slider" class="pol-range" min="0" max="30" step="5" value="10" oninput="onFallbackSliderInput(this)" onchange="onFallbackSliderCommit(this)" />
+                                <span id="pol-fb-val" style="font-family:ui-monospace,monospace;font-weight:800;color:#38bdf8;">10%</span>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <label for="pol-fb-workers" style="color:#cbd5e1;font-weight:700;">⚡ Fallback / Idle Max Power:</label>
+                                <select id="pol-fb-workers" class="bt-date-input" onchange="onFallbackWorkersChange(this)" style="padding:3px 8px;">
+                                    <option value="0">0W Idle Pause (Stop when Active Idle)</option>
+                                    <option value="4" selected>4W Eco Floor (Recommended)</option>
+                                    <option value="8">8W Balanced</option>
+                                    <option value="12">12W High-Throughput</option>
+                                </select>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <button type="button" class="bt-preset-btn is-active" id="pol-flt-all" onclick="setPolicyKindFilter('all')">All</button>
+                                <button type="button" class="bt-preset-btn" id="pol-flt-compiled" onclick="setPolicyKindFilter('compiled_4_of_4')">🧬 Compiled 4/4</button>
+                                <button type="button" class="bt-preset-btn" id="pol-flt-puzzle" onclick="setPolicyKindFilter('open_puzzle')">🧩 Open Puzzles</button>
+                                <label class="pol-switch-lbl" style="margin-inline-start:4px;">
+                                    <input type="checkbox" id="pol-show-hidden" switch onchange="onToggleShowHidden(this)" />
+                                    <span id="pol-hidden-lbl">Show Hidden (0)</span>
+                                </label>
+                            </div>
+                        </div>
+                    </caption>
+                    <thead>
+                        <tr>
+                            <th>Pipeline / Puzzle Effort</th>
+                            <th>Priority Weight (0–100)</th>
+                            <th>Effective Wave Share</th>
+                            <th>Live Matrix &amp; Frontier Status</th>
+                            <th>Scouting Switch</th>
+                            <th>Solo Focus &amp; Visibility</th>
+                        </tr>
+                    </thead>
+                    <tbody id="policy-allocator-tbody"></tbody>
+                </table>
+            </div>
         </section>
 
         <!-- 4 ECharts Performance Charts -->
@@ -6895,10 +7074,285 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 });
         }
 
+        var _POLICY_STATE = null;
+        var _POLICY_KIND_FILTER = 'all';
+        var _POLICY_SHOW_HIDDEN = false;
+        var _POLICY_DRAGGING = false;
+
+        function syncPolRangeVars(el, valText) {
+            if (!el) return;
+            el.style.setProperty('--attr-min', el.min || 0);
+            el.style.setProperty('--attr-max', el.max || 100);
+            el.style.setProperty('--control-value', el.value);
+            if (valText) el.setAttribute('aria-valuetext', valText);
+        }
+
+        function announcePolStatus(msg) {
+            const st = document.getElementById('pol-live-status');
+            if (!st) return;
+            st.textContent = msg;
+            clearTimeout(window._polStatusTimer);
+            window._polStatusTimer = setTimeout(() => { st.textContent = ''; }, 4200);
+        }
+
+        function setPolicyKindFilter(kind) {
+            _POLICY_KIND_FILTER = kind;
+            ['all', 'compiled_4_of_4', 'open_puzzle'].forEach(k => {
+                const btn = document.getElementById(
+                    k === 'all' ? 'pol-flt-all' : (k === 'compiled_4_of_4' ? 'pol-flt-compiled' : 'pol-flt-puzzle')
+                );
+                if (btn) btn.classList.toggle('is-active', k === kind);
+            });
+            renderPolicyAllocatorTable();
+        }
+
+        function onToggleShowHidden(chk) {
+            _POLICY_SHOW_HIDDEN = Boolean(chk && chk.checked);
+            renderPolicyAllocatorTable();
+        }
+
+        function onFallbackSliderInput(slider) {
+            _POLICY_DRAGGING = true;
+            const v = Number(slider.value || 0);
+            syncPolRangeVars(slider, `${v}% Guided Substrate Fallback`);
+            const lbl = document.getElementById('pol-fb-val');
+            if (lbl) lbl.textContent = `${v}%`;
+        }
+
+        function onFallbackSliderCommit(slider) {
+            _POLICY_DRAGGING = false;
+            const v = Number(slider.value || 0);
+            mutateSwarmPolicy({ action: 'update_global', fallback_share_pct: v }, `Guided Fallback cap set to ${v}% (0% Random)`);
+        }
+
+        function onFallbackWorkersChange(sel) {
+            const w = Number(sel.value || 0);
+            mutateSwarmPolicy({ action: 'update_global', fallback_max_workers: w }, `Fallback / Idle power ceiling set to ${w}W`);
+        }
+
+        function onPipeWeightInput(slider, pid) {
+            _POLICY_DRAGGING = true;
+            const v = Number(slider.value || 0);
+            syncPolRangeVars(slider, `Weight ${v} of 100`);
+            const numEl = document.getElementById(`pol-wval-${pid}`);
+            if (numEl) numEl.textContent = String(v);
+        }
+
+        function onPipeWeightCommit(slider, pid) {
+            _POLICY_DRAGGING = false;
+            const v = Number(slider.value || 0);
+            mutateSwarmPolicy({ action: 'update_pipeline', pipeline_id: pid, weight: v }, `Weight for ${pid} updated to ${v}`);
+        }
+
+        function onPipeActiveSwitch(chk, pid) {
+            const isActive = Boolean(chk && chk.checked);
+            mutateSwarmPolicy(
+                { action: 'update_pipeline', pipeline_id: pid, is_paused: !isActive },
+                `${pid} ${isActive ? 'resumed' : 'paused'}`
+            );
+        }
+
+        function onPipeVisibleSwitch(chk, pid) {
+            const isVisible = Boolean(chk && chk.checked);
+            mutateSwarmPolicy(
+                { action: 'update_pipeline', pipeline_id: pid, is_hidden: !isVisible },
+                `${pid} ${isVisible ? 'shown on main selector' : 'hidden & paused'}`
+            );
+        }
+
+        function setSoloFocus(pid) {
+            mutateSwarmPolicy({ action: 'set_solo', pipeline_id: pid }, `🎯 100% Solo Focus locked onto ${pid}!`);
+        }
+
+        function clearSoloFocus() {
+            mutateSwarmPolicy({ action: 'clear_solo', restore_weights: true }, 'Restored multi-pipeline weighted schedule');
+        }
+
+        function applyPolicyPreset(presetName) {
+            mutateSwarmPolicy({ action: 'preset', preset: presetName }, `Applied policy preset: ${presetName}`);
+        }
+
+        function scoutPipelineNow(pid, btnEl) {
+            if (btnEl) btnEl.textContent = '⏳ Scouting…';
+            fetch('/api/swarm_policy/scout', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pipeline_id: pid, max_seeds: 10 })
+            })
+                .then(r => r.json())
+                .then(res => {
+                    announcePolStatus(`Enqueued +${res.scouted_count || 0} HNSW candidates into ${pid} matrix!`);
+                    loadSwarmPolicyAllocator(true);
+                })
+                .catch(() => {
+                    if (btnEl) btnEl.textContent = '🚀 Scout +10';
+                });
+        }
+
+        function mutateSwarmPolicy(payload, statusMsg) {
+            fetch('/api/swarm_policy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+                .then(r => r.json())
+                .then(data => {
+                    _POLICY_STATE = data;
+                    renderPolicyAllocatorTable();
+                    if (statusMsg) announcePolStatus(statusMsg);
+                });
+        }
+
+        function renderPolicyAllocatorTable() {
+            const d = _POLICY_STATE;
+            if (!d) return;
+            const pipes = d.pipelines || [];
+            const hiddenCnt = pipes.filter(p => p.is_hidden).length;
+            const hidLbl = document.getElementById('pol-hidden-lbl');
+            if (hidLbl) hidLbl.textContent = `Show Hidden (${hiddenCnt})`;
+
+            const fbSlider = document.getElementById('pol-fb-slider');
+            const fbVal = document.getElementById('pol-fb-val');
+            if (fbSlider && !_POLICY_DRAGGING) {
+                fbSlider.value = d.fallback_configured_pct;
+                syncPolRangeVars(fbSlider, `${d.fallback_configured_pct}% Guided Substrate Fallback`);
+            }
+            if (fbVal && !_POLICY_DRAGGING) {
+                fbVal.textContent = `${d.fallback_effective_pct}%` + (d.solo_pipeline_id ? ' (Overridden by Solo)' : '');
+            }
+            const fbW = document.getElementById('pol-fb-workers');
+            if (fbW) fbW.value = String(d.fallback_max_workers);
+
+            const sumPill = document.getElementById('pol-summary-pill');
+            if (sumPill) {
+                if (d.effective_worker_cap === 0) {
+                    sumPill.textContent = '⏸ 0W IDLE PAUSE (All Paused & 0% Fallback)';
+                    sumPill.style.color = '#fb7185';
+                    sumPill.style.borderColor = '#f43f5e';
+                } else if (d.solo_pipeline_id) {
+                    sumPill.textContent = `🎯 100% SOLO FOCUS: ${d.solo_pipeline_id}`;
+                    sumPill.style.color = '#fde047';
+                    sumPill.style.borderColor = '#facc15';
+                } else {
+                    sumPill.textContent = `${d.active_pipeline_count} Active Efforts · ${100 - d.fallback_effective_pct}% Targeted / ${d.fallback_effective_pct}% Guided Fallback`;
+                    sumPill.style.color = '#34d399';
+                    sumPill.style.borderColor = '#10b981';
+                }
+            }
+
+            const soloBanner = document.getElementById('pol-solo-banner');
+            if (soloBanner) {
+                if (d.solo_pipeline_id) {
+                    soloBanner.style.display = 'flex';
+                    const sp = pipes.find(x => x.pipeline_id === d.solo_pipeline_id);
+                    document.getElementById('pol-solo-text').textContent =
+                        `🎯 100% SOLO SWARM FOCUS: ${d.solo_pipeline_id} — All worker threads are expanding this effort (0% Fallback)`;
+                    const wLink = document.getElementById('pol-solo-watch-link');
+                    if (wLink && sp) wLink.href = sp.watch_url;
+                } else {
+                    soloBanner.style.display = 'none';
+                }
+            }
+
+            const visibleRows = pipes.filter(p => {
+                if (!_POLICY_SHOW_HIDDEN && p.is_hidden) return false;
+                if (_POLICY_KIND_FILTER !== 'all' && p.pipeline_kind !== _POLICY_KIND_FILTER) return false;
+                return true;
+            });
+
+            const tbody = document.getElementById('policy-allocator-tbody');
+            if (!tbody) return;
+            tbody.innerHTML = visibleRows.map(p => {
+                const pid = p.pipeline_id;
+                const isSolo = d.solo_pipeline_id === pid;
+                const isCompiled = p.pipeline_kind === 'compiled_4_of_4';
+                const kindBadge = isCompiled
+                    ? `<span style="background:rgba(16,185,129,0.16);border:1px solid #10b981;color:#34d399;padding:1px 6px;border-radius:999px;font-size:0.66rem;font-weight:800;">🧬 4/4 Matrix</span>`
+                    : `<span style="background:rgba(192,132,252,0.16);border:1px solid #c084fc;color:#e9d5ff;padding:1px 6px;border-radius:999px;font-size:0.66rem;font-weight:800;">🧩 ${p.slots_filled}/${p.slots_total} Puzzle</span>`;
+                const shareNum = Number(p.effective_share_pct || 0);
+                const rowDimStyle = (p.is_paused || p.is_hidden) ? 'opacity:0.62;' : '';
+                const sliderId = `pol-w-${pid}`;
+                return `
+                    <tr style="${rowDimStyle}">
+                        <th scope="row" style="min-width:250px;white-space:normal;">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px;">
+                                ${kindBadge}
+                                <a class="tel-metric-link" href="${p.watch_url}" style="color:${isSolo ? '#fde047' : '#38bdf8'};font-family:ui-monospace,monospace;font-size:0.8rem;font-weight:800;">${pid} ↗</a>
+                            </div>
+                            <div style="font-size:0.71rem;color:#94a3b8;font-weight:500;">${p.title}</div>
+                        </th>
+                        <td>
+                            <div style="display:flex;align-items:center;gap:8px;">
+                                <label for="${sliderId}" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">Priority weight for ${pid}</label>
+                                <input type="range" id="${sliderId}" class="pol-range" min="0" max="100" step="5" value="${p.weight}"
+                                       aria-valuetext="Weight ${p.weight} of 100"
+                                       style="--attr-min:0;--attr-max:100;--control-value:${p.weight};--slider-fill-color:${isSolo ? '#facc15' : '#38bdf8'};"
+                                       oninput="onPipeWeightInput(this, '${pid}')"
+                                       onchange="onPipeWeightCommit(this, '${pid}')" />
+                                <span id="pol-wval-${pid}" style="font-family:ui-monospace,monospace;font-weight:800;color:#f8fafc;min-width:26px;">${p.weight}</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="pol-share-bar"><div class="pol-share-fill" style="width:${Math.min(100, shareNum * 2.5)}%;background:${isSolo ? '#facc15' : 'linear-gradient(90deg,#38bdf8,#34d399)'};"></div></div>
+                            <b style="color:${shareNum > 0 ? (isSolo ? '#fde047' : '#34d399') : '#64748b'};font-family:ui-monospace,monospace;">${shareNum.toFixed(1)}%</b>
+                            <span style="color:#94a3b8;font-size:0.7rem;">(${p.wave_quota} nodes/wave)</span>
+                        </td>
+                        <td>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.72rem;font-family:ui-monospace,monospace;">
+                                <span style="color:#fbbf24;" title="Pending matrix combinations queued">⏳ ${p.pending_count} Pend</span>
+                                <span style="color:#c084fc;" title="Actively exploring in current wave">⚡ ${p.exploring_count} Expl</span>
+                                <span style="color:#34d399;" title="Graduated into bio_domain_atlas matrix">🆕 +${p.graduated_count} Grad</span>
+                                <button type="button" class="tel-btn" style="padding:2px 7px;font-size:0.68rem;border-color:#38bdf8;color:#38bdf8;" onclick="scoutPipelineNow('${pid}', this)">🚀 Scout +10</button>
+                                <a class="tel-btn" style="padding:2px 7px;font-size:0.68rem;border-color:#10b981;color:#34d399;" href="${p.watch_url}">📊 Matrix ↗</a>
+                            </div>
+                        </td>
+                        <td>
+                            <label class="pol-switch-lbl">
+                                <input type="checkbox" switch ${!p.is_paused ? 'checked' : ''} onchange="onPipeActiveSwitch(this, '${pid}')" />
+                                <span style="color:${!p.is_paused ? '#34d399' : '#fb7185'};">${!p.is_paused ? 'Active' : 'Paused'}</span>
+                            </label>
+                        </td>
+                        <td>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                ${isSolo
+                                    ? `<button type="button" class="tel-btn" style="padding:3px 8px;font-size:0.7rem;background:rgba(250,204,21,0.22);border-color:#facc15;color:#fde047;" onclick="clearSoloFocus()">↺ Un-Solo</button>`
+                                    : `<button type="button" class="tel-btn" style="padding:3px 8px;font-size:0.7rem;border-color:#fde047;color:#fde047;" onclick="setSoloFocus('${pid}')">🎯 Solo 100%</button>`
+                                }
+                                <label class="pol-switch-lbl" title="Toggle visibility in main screen dropdown &amp; telemetry">
+                                    <input type="checkbox" switch ${!p.is_hidden ? 'checked' : ''} onchange="onPipeVisibleSwitch(this, '${pid}')" />
+                                    <span style="color:${!p.is_hidden ? '#cbd5e1' : '#64748b'};font-size:0.7rem;">${!p.is_hidden ? 'Visible' : 'Hidden'}</span>
+                                </label>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function loadSwarmPolicyAllocator(forceFetch) {
+            if (_POLICY_DRAGGING && !forceFetch) return;
+            fetch('/api/swarm_policy')
+                .then(r => r.json())
+                .then(data => {
+                    _POLICY_STATE = data;
+                    if (!_POLICY_DRAGGING || forceFetch) {
+                        renderPolicyAllocatorTable();
+                    }
+                })
+                .catch(() => {});
+        }
+
         window.addEventListener('DOMContentLoaded', () => {
             loadTelemetryDashboard();
+            loadSwarmPolicyAllocator(true);
             setInterval(loadTelemetryDashboard, 5000);
+            setInterval(() => loadSwarmPolicyAllocator(false), 5000);
         });
+    </script>
+    <script type="module">
+        if (!('switch' in HTMLInputElement.prototype)) {
+            import('https://esm.sh/input-switch-polyfill').catch(() => {});
+        }
     </script>
 </body>
 </html>
@@ -9430,6 +9884,66 @@ def api_puzzle_retrofeed():
         }), 500
     finally:
         conn.close()
+
+
+SWARM_POLICY_CACHE = {"ts": 0.0, "payload": None}
+
+
+@app.route('/api/swarm_policy', methods=['GET', 'POST'])
+def api_swarm_policy():
+    import time as _t
+    try:
+        from base.swarm_policy import get_swarm_policy_state, update_swarm_policy
+    except ImportError:
+        from swarm_policy import get_swarm_policy_state, update_swarm_policy
+
+    if request.method == 'GET':
+        now = _t.perf_counter()
+        if SWARM_POLICY_CACHE["payload"] is not None and (now - SWARM_POLICY_CACHE["ts"]) <= 2.5:
+            return jsonify(SWARM_POLICY_CACHE["payload"])
+        with psycopg.connect(DB_URI, autocommit=True) as conn:
+            state = get_swarm_policy_state(conn, total_wave_steps=72)
+        SWARM_POLICY_CACHE["ts"] = _t.perf_counter()
+        SWARM_POLICY_CACHE["payload"] = state
+        return jsonify(state)
+
+    body = request.get_json(silent=True) or {}
+    with psycopg.connect(DB_URI, autocommit=True) as conn:
+        state = update_swarm_policy(conn, body)
+    SWARM_POLICY_CACHE["ts"] = _t.perf_counter()
+    SWARM_POLICY_CACHE["payload"] = state
+    return jsonify(state)
+
+
+@app.route('/api/swarm_policy/scout', methods=['POST'])
+def api_swarm_policy_scout():
+    body = request.get_json(silent=True) or {}
+    pid = str(body.get('pipeline_id') or request.args.get('pipeline') or '').strip()
+    max_seeds = max(2, min(int(body.get('max_seeds') or 10), 24))
+    if not pid:
+        return jsonify({'status': 'error', 'error': 'pipeline_id is required'}), 400
+    try:
+        from base.swarm_policy import COMPILED_PIPELINE_IDS, scout_compiled_pipeline_frontier_nodes
+    except ImportError:
+        from swarm_policy import COMPILED_PIPELINE_IDS, scout_compiled_pipeline_frontier_nodes
+    try:
+        from base.swarm_discovery import retro_feed_open_puzzle_frontier_nodes
+    except ImportError:
+        from swarm_discovery import retro_feed_open_puzzle_frontier_nodes
+
+    with psycopg.connect(DB_URI, autocommit=True) as conn:
+        if pid in COMPILED_PIPELINE_IDS:
+            rows = scout_compiled_pipeline_frontier_nodes(conn, pid, max_seeds=max_seeds)
+        else:
+            rows = retro_feed_open_puzzle_frontier_nodes(conn, max_seeds=max_seeds, target_puzzle_id=pid)
+    SWARM_POLICY_CACHE["ts"] = 0.0
+    SWARM_POLICY_CACHE["payload"] = None
+    return jsonify({
+        'status': 'ok',
+        'pipeline_id': pid,
+        'scouted_count': len(rows),
+        'scouted_ids': [r[0] for r in rows],
+    })
 
 
 @app.route('/api/data')
