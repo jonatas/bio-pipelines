@@ -5360,6 +5360,97 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             cursor: pointer;
             white-space: nowrap;
         }
+        /* Health Watchdog Accordion & Responsive Audit Styles (modern-web-guidance: accordion, responsive-table, accessibility) */
+        .health-acc-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+            margin-top: 10px;
+        }
+        @media (max-width: 1220px) {
+            .health-acc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 780px) {
+            .health-acc-grid { grid-template-columns: 1fr; }
+        }
+        details.health-acc-item {
+            background: #080f1f;
+            border: 1px solid #1e293b;
+            border-left-width: 4px;
+            border-radius: 8px;
+            padding: 0;
+        }
+        details.health-acc-item.st-healthy { border-left-color: #10b981; }
+        details.health-acc-item.st-attention { border-left-color: #38bdf8; border-color: rgba(56, 189, 248, 0.42); }
+        details.health-acc-item.st-warning { border-left-color: #f59e0b; border-color: rgba(245, 158, 11, 0.5); }
+        details.health-acc-item.st-critical { border-left-color: #f43f5e; border-color: rgba(244, 63, 94, 0.65); background: rgba(69, 10, 26, 0.28); }
+        details.health-acc-item > summary {
+            list-style: none;
+            display: flex;
+            align-items: center;
+            gap: 0.6ch;
+            padding: 9px 11px;
+            min-block-size: 36px;
+            cursor: pointer;
+            font-size: 0.77rem;
+            color: #f8fafc;
+            user-select: none;
+        }
+        details.health-acc-item > summary::-webkit-details-marker { display: none; }
+        details.health-acc-item > summary::before {
+            content: "";
+            inline-size: 0.95em;
+            block-size: 0.95em;
+            flex-shrink: 0;
+            background-color: currentColor;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M3.2 5.5L8 10.3l4.8-4.8 1.1 1.1L8 12.5 2.1 6.6z'/%3E%3C/svg%3E") no-repeat center / contain;
+            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M3.2 5.5L8 10.3l4.8-4.8 1.1 1.1L8 12.5 2.1 6.6z'/%3E%3C/svg%3E") no-repeat center / contain;
+            rotate: -90deg;
+        }
+        details.health-acc-item[open] > summary::before { rotate: 0deg; }
+        @media (prefers-reduced-motion: no-preference) {
+            details.health-acc-item > summary::before { transition: rotate 0.2s; }
+            details.health-acc-item::details-content {
+                transition: block-size, content-visibility, display;
+                transition-duration: 0.24s;
+                transition-timing-function: ease-in-out;
+                transition-behavior: allow-discrete;
+            }
+        }
+        details.health-acc-item::details-content {
+            interpolate-size: allow-keywords;
+            overflow: clip;
+            contain: layout;
+        }
+        details.health-acc-item:not([open])::details-content {
+            block-size: 0;
+        }
+        .health-acc-body {
+            border-top: 1px solid #1e293b;
+            padding: 9px 12px 10px 12px;
+            font-size: 0.73rem;
+            color: #cbd5e1;
+            line-height: 1.48;
+        }
+        :where(#health-watchdog-section a:any-link, #health-watchdog-section button, #health-watchdog-section summary):focus-visible {
+            outline: 2px solid #38bdf8;
+            outline-offset: 2px;
+        }
+        .health-act-btn {
+            min-block-size: 26px;
+            padding: 3px 9px;
+            border-radius: 6px;
+            border: 1px solid #38bdf8;
+            background: rgba(56, 189, 248, 0.15);
+            color: #bae6fd;
+            font-size: 0.71rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .health-act-btn:hover {
+            background: #38bdf8;
+            color: #020617;
+        }
     </style>
 </head>
 <body>
@@ -5370,6 +5461,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
         </div>
         <div class="tel-nav">
             <a class="live-pulse" href="#live-waves-section" style="text-decoration:none;" title="Jump to Live Rolling Wave Stream"><span class="pulse-dot"></span><span id="live-gov-badge">Loading Governor...</span></a>
+            <a id="top-health-pill" class="tel-btn" style="border-color:#10b981; color:#34d399; background:rgba(16,185,129,0.14);" href="#health-watchdog-section">🩺 Health: --</a>
             <a class="tel-btn" style="border-color:#10b981; color:#34d399; background:rgba(16,185,129,0.16);" href="/">🧬 Pipelines</a>
             <a class="tel-btn" style="border-color:#38bdf8; color:#7dd3fc;" href="/discovery">🛰️ Swarm</a>
             <a class="tel-btn" style="border-color:#f59e0b; color:#fbbf24;" href="/cards">🃏 Cards</a>
@@ -5486,6 +5578,53 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     <a class="kpi-pill-link" href="/discovery?limit=tpp-knockout-40">🔥 TPP Heatmap</a>
                 </div>
             </article>
+        </section>
+
+        <!-- Actionable System Health, Pipeline Consistency & Configuration Watchdog -->
+        <section class="breakthrough-panel" id="health-watchdog-section" aria-labelledby="health-watchdog-heading">
+            <div class="caption-bar" style="padding-bottom:8px;border-bottom:1px solid #1e293b;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <h2 id="health-watchdog-heading" style="margin:0;font-size:0.95rem;font-weight:800;color:#f8fafc;">🩺 Actionable Health, Pipeline Consistency &amp; Configuration Watchdog</h2>
+                    <span id="health-score-pill" style="background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.5);color:#34d399;padding:2px 10px;border-radius:999px;font-size:0.73rem;font-weight:800;font-family:ui-monospace,monospace;">-- / 100</span>
+                    <span id="health-counts-pill" style="font-size:0.72rem;color:#94a3b8;font-family:ui-monospace,monospace;">9 subsystem checks</span>
+                    <span id="health-live-feedback" aria-live="polite" style="font-size:0.73rem;color:#fde047;font-weight:700;"></span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="bt-preset-btn is-active" id="hlth-flt-all" aria-pressed="true" onclick="setHealthFilter('all')">All Checks</button>
+                    <button type="button" class="bt-preset-btn" id="hlth-flt-issues" aria-pressed="false" onclick="setHealthFilter('issues')">⚠️ Needs Attention</button>
+                    <button type="button" class="bt-preset-btn" id="hlth-btn-heal-all" style="border-color:#10b981;color:#34d399;display:none;" onclick="runHealthRemediation('heal_all_safe', '', 'Auto-healed safe inconsistencies')">✨ Auto-Heal Safe Issues</button>
+                    <button type="button" class="bt-preset-btn" onclick="loadSwarmHealthWatchdog(true)">🔄 Re-Check</button>
+                    <a class="bt-preset-btn" style="text-decoration:none;border-color:#64748b;color:#cbd5e1;" href="/health" target="_blank" rel="noopener">{ } /health JSON ↗</a>
+                </div>
+            </div>
+
+            <div class="health-acc-grid" id="health-checks-grid"></div>
+
+            <details class="health-acc-item st-healthy" id="health-pipe-drawer" style="margin-top:10px;">
+                <summary>
+                    <span id="health-pipe-drawer-title" style="font-weight:700;">🧬 Per-Pipeline Cohort, Frontier Balance &amp; Taxonomic Audit (27 Pipelines)</span>
+                </summary>
+                <div class="health-acc-body" style="padding:8px;">
+                    <div tabindex="0" role="region" aria-labelledby="health-pipe-caption" class="table-wrapper" style="max-block-size: min(440px, 68vh);">
+                        <table class="tel-table" style="--label-2:'Wave Share'; --label-3:'Atlas Cohort'; --label-4:'Frontier Queue'; --label-5:'Diagnostic Status'; --label-6:'Remediation';">
+                            <caption id="health-pipe-caption" style="text-align:left;font-size:0.73rem;color:#94a3b8;padding:4px 8px;">
+                                Live consistency audit of M1_Anchor × M2_Scissor domain cohorts, Pending role ratios, graduated counters, and taxonomic gates across all compiled 4/4 pipelines and open puzzles.
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Pipeline / Puzzle</th>
+                                    <th scope="col">Policy Share</th>
+                                    <th scope="col">Atlas Cohort (M1 × M2 · +Grad)</th>
+                                    <th scope="col">Frontier Queue (M1 · M2 · Expl)</th>
+                                    <th scope="col">Health &amp; Diagnostics</th>
+                                    <th scope="col">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="health-pipe-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </details>
         </section>
 
         <!-- Distributed Research Nodes & Multi-Node Collaborative Fleet -->
@@ -7993,13 +8132,246 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 .catch(() => {});
         }
 
+        let _HEALTH_STATE = null;
+        let _HEALTH_FILTER = 'all';
+        let _HEALTH_INITIAL_OPEN_DONE = false;
+
+        function escHtml(val) {
+            return String(val == null ? '' : val)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function announceHealthFeedback(msg) {
+            const el = document.getElementById('health-live-feedback');
+            if (!el) return;
+            el.textContent = msg || '';
+            if (msg) {
+                clearTimeout(announceHealthFeedback._tmr);
+                announceHealthFeedback._tmr = setTimeout(() => { el.textContent = ''; }, 5000);
+            }
+        }
+
+        function setHealthFilter(mode) {
+            _HEALTH_FILTER = mode === 'issues' ? 'issues' : 'all';
+            const bAll = document.getElementById('hlth-flt-all');
+            const bIss = document.getElementById('hlth-flt-issues');
+            if (bAll) {
+                bAll.classList.toggle('is-active', _HEALTH_FILTER === 'all');
+                bAll.setAttribute('aria-pressed', String(_HEALTH_FILTER === 'all'));
+            }
+            if (bIss) {
+                bIss.classList.toggle('is-active', _HEALTH_FILTER === 'issues');
+                bIss.setAttribute('aria-pressed', String(_HEALTH_FILTER === 'issues'));
+            }
+            renderHealthWatchdog();
+        }
+
+        function runHealthRemediation(actionCode, pipelineId, doneMsg) {
+            fetch('/api/health/remediate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: actionCode, pipeline_id: pipelineId || '' })
+            })
+                .then(r => r.json())
+                .then(resp => {
+                    if (resp && resp.health) {
+                        _HEALTH_STATE = resp.health;
+                        renderHealthWatchdog();
+                    }
+                    const note = (resp && Array.isArray(resp.actions_taken) && resp.actions_taken.length)
+                        ? resp.actions_taken.join(' · ')
+                        : (doneMsg || 'Remediation completed');
+                    announceHealthFeedback('✓ ' + note);
+                    loadSwarmPolicyAllocator(true);
+                    loadSwarmFleetNodes();
+                })
+                .catch(() => announceHealthFeedback('⚠️ Remediation request failed'));
+        }
+
+        function statusVisualMeta(st) {
+            if (st === 'critical') return { icon: '🚨', label: 'CRITICAL', color: '#fb7185', border: '#f43f5e', bg: 'rgba(244,63,94,0.18)', cls: 'st-critical' };
+            if (st === 'warning') return { icon: '⚠️', label: 'WARNING', color: '#fbbf24', border: '#f59e0b', bg: 'rgba(245,158,11,0.18)', cls: 'st-warning' };
+            if (st === 'attention') return { icon: '🔔', label: 'ATTENTION', color: '#7dd3fc', border: '#38bdf8', bg: 'rgba(56,189,248,0.16)', cls: 'st-attention' };
+            return { icon: '✅', label: 'HEALTHY', color: '#34d399', border: '#10b981', bg: 'rgba(16,185,129,0.15)', cls: 'st-healthy' };
+        }
+
+        function renderHealthWatchdog() {
+            if (!_HEALTH_STATE) return;
+            const h = _HEALTH_STATE;
+            const cnt = h.counts || { healthy: 0, attention: 0, warning: 0, critical: 0, actionable: 0, total: 9 };
+            const nonHealthy = (cnt.attention || 0) + (cnt.warning || 0) + (cnt.critical || 0);
+            const meta = statusVisualMeta(h.status);
+
+            const scorePill = document.getElementById('health-score-pill');
+            if (scorePill) {
+                scorePill.textContent = `${meta.icon} ${h.health_score}/100 · ${meta.label}`;
+                scorePill.style.color = meta.color;
+                scorePill.style.borderColor = meta.border;
+                scorePill.style.background = meta.bg;
+            }
+
+            const topPill = document.getElementById('top-health-pill');
+            if (topPill) {
+                topPill.textContent = nonHealthy > 0
+                    ? `${meta.icon} Health: ${nonHealthy} Issue${nonHealthy > 1 ? 's' : ''} (${h.health_score})`
+                    : `🩺 Health: ${cnt.healthy}/${cnt.total} OK (${h.health_score})`;
+                topPill.style.color = meta.color;
+                topPill.style.borderColor = meta.border;
+                topPill.style.background = meta.bg;
+            }
+
+            const cntPill = document.getElementById('health-counts-pill');
+            if (cntPill) {
+                cntPill.textContent =
+                    `${cnt.healthy} OK · ${cnt.attention} Attention · ${cnt.warning} Warning · ${cnt.critical} Critical (${h.elapsed_ms} ms)`;
+            }
+
+            const bIssues = document.getElementById('hlth-flt-issues');
+            if (bIssues) {
+                bIssues.textContent = `⚠️ Needs Attention (${nonHealthy})`;
+            }
+
+            const healBtn = document.getElementById('hlth-btn-heal-all');
+            if (healBtn) {
+                healBtn.style.display = (cnt.actionable || 0) > 0 ? 'inline-flex' : 'none';
+            }
+
+            const grid = document.getElementById('health-checks-grid');
+            if (grid) {
+                const openIds = new Set();
+                grid.querySelectorAll('details.health-acc-item[open]').forEach(el => {
+                    if (el.dataset.checkId) openIds.add(el.dataset.checkId);
+                });
+
+                const checks = (h.checks || []).filter(c => _HEALTH_FILTER === 'all' || c.status !== 'healthy');
+                if (!checks.length) {
+                    grid.innerHTML = `<div style="grid-column:1/-1;padding:12px 14px;background:#080f1f;border:1px solid rgba(16,185,129,0.35);border-radius:8px;color:#34d399;font-size:0.78rem;font-weight:700;">✅ Zero warnings, misconfigurations, or inconsistencies needing attention across all ${cnt.total} subsystems!</div>`;
+                } else {
+                    grid.innerHTML = checks.map(c => {
+                        const sm = statusVisualMeta(c.status);
+                        const shouldOpen = _HEALTH_INITIAL_OPEN_DONE
+                            ? openIds.has(c.id)
+                            : (c.status === 'critical' || c.status === 'warning');
+                        const detBullets = (c.details || []).map(d => `<li style="margin-bottom:2px;">${escHtml(d)}</li>`).join('');
+                        const rem = c.remediation;
+                        const remBtn = rem
+                            ? `<button type="button" class="health-act-btn" aria-label="${escHtml(rem.label)} for ${escHtml(c.title)}" title="${escHtml(rem.description || '')}" onclick="runHealthRemediation('${escHtml(rem.action)}', '', '${escHtml(rem.label)}')">${escHtml(rem.label)}</button>`
+                            : '';
+                        const linkHtml = c.deep_link
+                            ? `<a href="${escHtml(c.deep_link)}" style="color:#7dd3fc;font-size:0.71rem;font-weight:700;text-decoration:none;">Inspect ${escHtml(c.category)} &rarr;</a>`
+                            : '';
+                        return `
+                            <details class="health-acc-item ${sm.cls}" data-check-id="${escHtml(c.id)}" ${shouldOpen ? 'open' : ''}>
+                                <summary>
+                                    <span style="display:flex;flex-direction:column;gap:2px;min-inline-size:0;flex:1;">
+                                        <span style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                                            <span style="font-weight:800;color:#f8fafc;">${sm.icon} ${escHtml(c.title)}</span>
+                                            <span style="background:${sm.bg};border:1px solid ${sm.border};color:${sm.color};padding:1px 7px;border-radius:999px;font-size:0.65rem;font-weight:800;font-family:ui-monospace,monospace;">${sm.label}</span>
+                                        </span>
+                                        <span style="font-size:0.71rem;color:#94a3b8;font-weight:500;">${escHtml(c.summary)}</span>
+                                    </span>
+                                </summary>
+                                <div class="health-acc-body">
+                                    <ul style="margin:0 0 8px 16px;padding:0;">${detBullets}</ul>
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                                        ${remBtn}
+                                        ${linkHtml}
+                                    </div>
+                                </div>
+                            </details>
+                        `;
+                    }).join('');
+                    _HEALTH_INITIAL_OPEN_DONE = true;
+                }
+            }
+
+            const pAudit = h.pipeline_audit || [];
+            const pipeIssues = pAudit.filter(p => p.status !== 'healthy');
+            const pDrawer = document.getElementById('health-pipe-drawer');
+            const pTitle = document.getElementById('health-pipe-drawer-title');
+            if (pDrawer && pTitle) {
+                const worstPipe = pipeIssues.length ? pipeIssues[0].status : 'healthy';
+                const pm = statusVisualMeta(worstPipe);
+                pDrawer.className = `health-acc-item ${pm.cls}`;
+                pTitle.textContent = pipeIssues.length
+                    ? `${pm.icon} Per-Pipeline Cohort, Role Balance & Taxonomic Audit (${pipeIssues.length} needing attention / ${pAudit.length} total)`
+                    : `✅ Per-Pipeline Cohort, Role Balance & Taxonomic Audit (All ${pAudit.length} Pipelines Consistent)`;
+            }
+
+            const ptbody = document.getElementById('health-pipe-tbody');
+            if (ptbody) {
+                const pRows = _HEALTH_FILTER === 'issues' ? pipeIssues : pAudit;
+                if (!pRows.length) {
+                    ptbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#34d399;padding:12px;">All pipelines are consistent and balanced.</td></tr>`;
+                } else {
+                    ptbody.innerHTML = pRows.map(pa => {
+                        const pm = statusVisualMeta(pa.status);
+                        const isComp = pa.kind === 'compiled_4_of_4';
+                        const cohortTxt = isComp
+                            ? `${pa.m1_atlas} M1 × ${pa.m2_atlas} M2 (+${pa.live_graduated} Grad)`
+                            : `${pa.slots_filled}/${pa.slots_total} Slots Locked`;
+                        const frontTxt = isComp
+                            ? `⏳ ${pa.m1_pending} M1 · ${pa.m2_pending} M2 · ⚡ ${pa.exploring_count} Expl`
+                            : `⏳ ${pa.total_pending} Baits · ⚡ ${pa.exploring_count} Expl`;
+                        const issueTxt = (pa.issues && pa.issues.length)
+                            ? pa.issues.map(escHtml).join(' · ')
+                            : 'Cohort, counters & role ratio healthy';
+                        const act = pa.action;
+                        const actBtn = act
+                            ? `<button type="button" class="health-act-btn" aria-label="${escHtml(act.label)} for ${escHtml(pa.pipeline_id)}" onclick="runHealthRemediation('${escHtml(act.action)}', '${escHtml(pa.pipeline_id)}', '${escHtml(act.label)} (${escHtml(pa.pipeline_id)})')">${escHtml(act.label)}</button>`
+                            : `<span style="color:#64748b;font-size:0.7rem;">—</span>`;
+                        return `
+                            <tr>
+                                <th scope="row" style="min-width:220px;white-space:normal;">
+                                    <a class="tel-metric-link" href="${escHtml(pa.watch_url)}" style="color:#38bdf8;font-family:ui-monospace,monospace;font-size:0.78rem;font-weight:800;">${escHtml(pa.pipeline_id)} ↗</a>
+                                    <div style="font-size:0.68rem;color:#94a3b8;">${isComp ? '🧬 Compiled 4/4' : '🧩 Open Puzzle'}</div>
+                                </th>
+                                <td style="font-family:ui-monospace,monospace;">
+                                    ${pa.is_paused || pa.is_hidden
+                                        ? `<span style="color:#64748b;">Paused (W=${pa.weight})</span>`
+                                        : `<b style="color:${pa.is_solo ? '#fde047' : '#34d399'};">${Number(pa.share_pct || 0).toFixed(1)}%</b> <span style="color:#94a3b8;">(W=${pa.weight})</span>`}
+                                </td>
+                                <td style="font-family:ui-monospace,monospace;font-size:0.73rem;">${escHtml(cohortTxt)}</td>
+                                <td style="font-family:ui-monospace,monospace;font-size:0.73rem;">${escHtml(frontTxt)}</td>
+                                <td>
+                                    <span style="background:${pm.bg};border:1px solid ${pm.border};color:${pm.color};padding:1px 6px;border-radius:999px;font-size:0.65rem;font-weight:800;margin-right:5px;">${pm.label}</span>
+                                    <span style="font-size:0.72rem;color:${pa.status === 'healthy' ? '#94a3b8' : '#e2e8f0'};">${issueTxt}</span>
+                                </td>
+                                <td>${actBtn}</td>
+                            </tr>
+                        `;
+                    }).join('');
+                }
+            }
+        }
+
+        function loadSwarmHealthWatchdog(forceFresh) {
+            const url = forceFresh ? '/health?fresh=1' : '/health';
+            fetch(url)
+                .then(r => r.json())
+                .then(data => {
+                    _HEALTH_STATE = data;
+                    renderHealthWatchdog();
+                    if (forceFresh) {
+                        announceHealthFeedback(`✓ Health check refreshed (${data.health_score}/100 · ${data.status.toUpperCase()})`);
+                    }
+                })
+                .catch(() => {});
+        }
+
         window.addEventListener('DOMContentLoaded', () => {
             loadTelemetryDashboard();
             loadSwarmPolicyAllocator(true);
             loadSwarmFleetNodes();
+            loadSwarmHealthWatchdog(false);
             setInterval(loadTelemetryDashboard, 5000);
             setInterval(() => loadSwarmPolicyAllocator(false), 5000);
             setInterval(loadSwarmFleetNodes, 4000);
+            setInterval(() => loadSwarmHealthWatchdog(false), 8000);
         });
     </script>
     <script type="module">
@@ -10614,6 +10986,76 @@ def api_swarm_nodes():
     with psycopg.connect(DB_URI, autocommit=True) as conn:
         state = update_research_node_config(conn, body)
     return jsonify(state)
+
+
+SWARM_HEALTH_CACHE = {"ts": 0.0, "payload": None}
+
+
+@app.route('/health', methods=['GET'])
+@app.route('/api/health', methods=['GET'])
+def api_swarm_health():
+    import time as _t
+    try:
+        from base.swarm_health import compute_system_health
+    except ImportError:
+        from swarm_health import compute_system_health
+
+    force_fresh = str(request.args.get('fresh') or '').strip().lower() in ('1', 'true', 'yes')
+    strict_http = str(request.args.get('strict') or '').strip().lower() in ('1', 'true', 'yes')
+    now = _t.perf_counter()
+
+    if not force_fresh and SWARM_HEALTH_CACHE["payload"] is not None and (now - SWARM_HEALTH_CACHE["ts"]) <= 2.5:
+        payload = SWARM_HEALTH_CACHE["payload"]
+        code = 503 if (strict_http and payload.get("status") == "critical") else 200
+        return jsonify(payload), code
+
+    try:
+        with psycopg.connect(DB_URI, autocommit=True) as conn:
+            payload = compute_system_health(conn)
+        SWARM_HEALTH_CACHE["ts"] = _t.perf_counter()
+        SWARM_HEALTH_CACHE["payload"] = payload
+        code = 503 if (strict_http and payload.get("status") == "critical") else 200
+        return jsonify(payload), code
+    except Exception as exc:
+        return jsonify({
+            "status": "critical",
+            "health_score": 0,
+            "error": str(exc),
+            "counts": {"healthy": 0, "attention": 0, "warning": 0, "critical": 1, "actionable": 0, "total": 1},
+            "checks": [{
+                "id": "pg_engine_and_pool",
+                "category": "Engine & Pool",
+                "title": "PostgreSQL 18 Connection",
+                "status": "critical",
+                "summary": f"Database unreachable: {exc}",
+                "details": [str(exc)],
+                "remediation": None,
+                "deep_link": None,
+            }],
+            "pipeline_audit": [],
+        }), 503
+
+
+@app.route('/health/remediate', methods=['POST'])
+@app.route('/api/health/remediate', methods=['POST'])
+def api_swarm_health_remediate():
+    import time as _t
+    try:
+        from base.swarm_health import execute_health_remediation
+    except ImportError:
+        from swarm_health import execute_health_remediation
+
+    body = request.get_json(silent=True) or {}
+    with psycopg.connect(DB_URI, autocommit=True) as conn:
+        result = execute_health_remediation(conn, body)
+
+    SWARM_POLICY_CACHE["ts"] = 0.0
+    SWARM_POLICY_CACHE["payload"] = None
+    if result.get("health"):
+        SWARM_HEALTH_CACHE["ts"] = _t.perf_counter()
+        SWARM_HEALTH_CACHE["payload"] = result["health"]
+    status_code = 400 if result.get("status") == "error" else 200
+    return jsonify(result), status_code
 
 
 @app.route('/api/data')
