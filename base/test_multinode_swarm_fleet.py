@@ -1,8 +1,14 @@
 import os
+import subprocess
+import sys
 import unittest
 import psycopg
 
-from base.swarm_discovery import AdaptiveLatencyGovernor
+from base.swarm_discovery import (
+    AdaptiveLatencyGovernor,
+    format_focused_boot_checkpoint,
+    format_focused_wave_log,
+)
 from base.swarm_policy import (
     VALID_NODE_ASPECTS,
     VALID_WORKER_CEILINGS,
@@ -39,14 +45,14 @@ class TestMultiNodeSwarmFleet(unittest.TestCase):
                 FROM swarm_node_leases snl
                 WHERE od.orphan_id = snl.orphan_id
                   AND od.status = 'Exploring'
-                  AND snl.node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg');
+                  AND snl.node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg', 'cli-test-kaist', 'cli-test-3d', 'cli-test-tpp');
                 """
             )
             cur.execute(
-                "DELETE FROM swarm_node_leases WHERE node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg');"
+                "DELETE FROM swarm_node_leases WHERE node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg', 'cli-test-kaist', 'cli-test-3d', 'cli-test-tpp');"
             )
             cur.execute(
-                "DELETE FROM swarm_research_nodes WHERE node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg');"
+                "DELETE FROM swarm_research_nodes WHERE node_id IN ('test-node-kaist', 'test-node-pool', 'test-node-cfg', 'cli-test-kaist', 'cli-test-3d', 'cli-test-tpp');"
             )
             cur.execute(
                 "UPDATE swarm_checkpoint SET last_3d_backfill_id = %s WHERE id = 1;",
@@ -201,6 +207,164 @@ class TestMultiNodeSwarmFleet(unittest.TestCase):
         html = tel_resp.get_data(as_text=True)
         self.assertIn("fleet-nodes-section", html)
         self.assertIn("Distributed Research Nodes", html)
+
+    def test_focused_cli_formatting_suppresses_unrelated_steps(self):
+        # 1. Pipeline Scout pinned to KAIST: no 3D Backfill, no Pass-Ring, no pockets/RF/TPP
+        boot_kaist = format_focused_boot_checkpoint(
+            active_aspect="pipeline_scout",
+            focus_pipelines=["kaist-colorectal-cancer-reversion"],
+            pass_ring=9,
+            max_out_deg=107,
+            bf_id=201286673,
+            tpp_bf_id=199000000,
+            initial_pending=127133,
+            tot_rf=8999,
+            tot_tpp=8288000,
+            focused_counts=(18, 4, 3),
+        )
+        self.assertIn("Pipelines=kaist-colorectal-cancer-reversion", boot_kaist)
+        self.assertIn("18 Pending · 4 Exploring · +3 Graduated", boot_kaist)
+        self.assertNotIn("3D Backfill", boot_kaist)
+        self.assertNotIn("Pass-Ring", boot_kaist)
+        self.assertNotIn("127,133", boot_kaist)
+
+        wave_kaist = format_focused_wave_log(
+            node_id="kaist-specialist",
+            wave_num=1,
+            mode="PINNED_12W",
+            n_workers=12,
+            max_workers=16,
+            active_aspect="pipeline_scout",
+            focus_pipelines=["kaist-colorectal-cancer-reversion"],
+            wave_steps=72,
+            wave_edges=864,
+            p_add=0,
+            rf_sc=0,
+            tpp_sc=0,
+            grad_cnt=2,
+            avg_ms=420.5,
+            eps=152.6,
+            tot_graph=201457567,
+            tot_rf=8999,
+            tot_tpp=8288000,
+        )
+        self.assertIn("Focus=kaist-colorectal-cancer-reversion", wave_kaist)
+        self.assertIn("+864 edges, +2 graduated", wave_kaist)
+        self.assertNotIn("pockets", wave_kaist)
+        self.assertNotIn("RF", wave_kaist)
+        self.assertNotIn("TPP", wave_kaist)
+        self.assertNotIn("Graph:", wave_kaist)
+
+        # 2. 3D Pocket Specialist: ONLY 3D pockets & RangeFinder/M-CSA pairs
+        boot_3d = format_focused_boot_checkpoint(
+            active_aspect="pocket_3d_specialist",
+            focus_pipelines=[],
+            pass_ring=9,
+            max_out_deg=107,
+            bf_id=201286673,
+            tpp_bf_id=199000000,
+            initial_pending=127133,
+            tot_rf=8999,
+            tot_tpp=8288000,
+        )
+        self.assertIn("3D Cursor ID=201,286,673", boot_3d)
+        self.assertNotIn("Pass-Ring", boot_3d)
+        self.assertNotIn("TPP", boot_3d)
+
+        wave_3d = format_focused_wave_log(
+            node_id="node-3d",
+            wave_num=1,
+            mode="SPEC_3D_8W",
+            n_workers=8,
+            max_workers=16,
+            active_aspect="pocket_3d_specialist",
+            focus_pipelines=[],
+            wave_steps=1,
+            wave_edges=0,
+            p_add=18,
+            rf_sc=7,
+            tpp_sc=0,
+            grad_cnt=0,
+            avg_ms=310.0,
+            eps=0.0,
+            tot_graph=201457567,
+            tot_rf=9006,
+            tot_tpp=8288000,
+        )
+        self.assertIn("+18 3D pockets · +7 RangeFinder/M-CSA pairs", wave_3d)
+        self.assertNotIn("edges/s", wave_3d)
+        self.assertNotIn("TPP", wave_3d)
+
+        # 3. TPP Thermo Specialist: ONLY TPP cascades
+        wave_tpp = format_focused_wave_log(
+            node_id="node-tpp",
+            wave_num=1,
+            mode="SPEC_TPP_8W",
+            n_workers=8,
+            max_workers=16,
+            active_aspect="tpp_thermo_specialist",
+            focus_pipelines=[],
+            wave_steps=1,
+            wave_edges=0,
+            p_add=0,
+            rf_sc=0,
+            tpp_sc=42,
+            grad_cnt=0,
+            avg_ms=280.0,
+            eps=0.0,
+            tot_graph=201457567,
+            tot_rf=9006,
+            tot_tpp=8288042,
+        )
+        self.assertIn("+42 TPP thermal cascades", wave_tpp)
+        self.assertNotIn("pockets", wave_tpp)
+        self.assertNotIn("RF", wave_tpp)
+        self.assertNotIn("edges/s", wave_tpp)
+
+    def test_live_cli_subprocess_focused_output(self):
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        env = dict(os.environ, PYTHONPATH=repo_root)
+
+        # Focused swarm_discovery CLI run: 1 cycle pinned to kaist-colorectal-cancer-reversion
+        res_swarm = subprocess.run(
+            [
+                sys.executable,
+                "base/swarm_discovery.py",
+                "--node-id=cli-test-kaist",
+                "--aspect=pipeline_scout",
+                "--pipelines=kaist-colorectal-cancer-reversion",
+                "--max-workers=8",
+                "--cycles=1",
+            ],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        self.assertEqual(res_swarm.returncode, 0, msg=res_swarm.stderr)
+        out_s = res_swarm.stdout
+        self.assertIn("Pipelines=kaist-colorectal-cancer-reversion", out_s)
+        self.assertIn("Focus=kaist-colorectal-cancer-reversion", out_s)
+        self.assertNotIn("3D Backfill ID=", out_s)
+        self.assertNotIn("pockets", out_s)
+        self.assertNotIn("TPP", out_s)
+        self.assertNotIn("Autonomous Annotation", out_s)
+
+        # Focused hypothesis_agent CLI run on PTFE: must NOT print KAIST/BENEIN or Dark-Proteome tables
+        res_ptfe = subprocess.run(
+            [sys.executable, "base/hypothesis_agent.py", "--pipelines=ptfe-to-bioceramic"],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        self.assertEqual(res_ptfe.returncode, 0, msg=res_ptfe.stderr)
+        out_p = res_ptfe.stdout
+        self.assertIn("ptfe-to-bioceramic", out_p)
+        self.assertNotIn("BENEIN", out_p)
+        self.assertNotIn("Evolving Dark-Proteome", out_p)
 
 
 if __name__ == "__main__":

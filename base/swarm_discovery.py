@@ -16,6 +16,7 @@ try:
     from base.swarm_policy import (
         claim_policy_weighted_wave_nodes,
         ensure_swarm_policy_tables,
+        get_swarm_policy_state,
         graduate_pipeline_discoveries_to_atlas,
         lease_disjoint_cursor_window,
         recover_stale_node_leases,
@@ -27,6 +28,7 @@ except ImportError:
     from swarm_policy import (
         claim_policy_weighted_wave_nodes,
         ensure_swarm_policy_tables,
+        get_swarm_policy_state,
         graduate_pipeline_discoveries_to_atlas,
         lease_disjoint_cursor_window,
         recover_stale_node_leases,
@@ -92,11 +94,20 @@ class SwarmCodeChangeWatcher:
 CODE_WATCHER = SwarmCodeChangeWatcher()
 
 
-def trigger_hot_reloaded_hypothesis_cycle(reason: str = "Periodic Wave Hook") -> bool:
+def trigger_hot_reloaded_hypothesis_cycle(
+    reason: str = "Periodic Wave Hook",
+    focus_pipelines: list[str] | None = None,
+    focus_aspect: str = "all_aspects",
+    compact_mode: bool = False,
+    node_id: str = "",
+) -> bool:
     """
     Dynamically reloads `hypothesis_agent` from disk and runs `run_hypothesis_evolution_cycle()`
-    so any code edits to `hypothesis_agent.py` or `schema.sql` take effect immediately.
+    scoped strictly to `focus_pipelines` and `focus_aspect` so out-of-focus pipelines/steps
+    are neither executed unnecessarily nor printed to the CLI.
     """
+    if focus_aspect in ("pocket_3d_specialist", "tpp_thermo_specialist"):
+        return False
     try:
         mod_name = "base.hypothesis_agent" if "base.hypothesis_agent" in sys.modules else "hypothesis_agent"
         if mod_name in sys.modules:
@@ -106,8 +117,17 @@ def trigger_hot_reloaded_hypothesis_cycle(reason: str = "Periodic Wave Hook") ->
                 import base.hypothesis_agent as mod
             except ImportError:
                 import hypothesis_agent as mod
-        print(f"[Swarm Code Watcher] Running hot-reloaded hypothesis & BENEIN pipeline cycle ({reason})...")
-        mod.run_hypothesis_evolution_cycle()
+        prefix = f"[Swarm Fleet · {node_id}]" if node_id else "[Swarm Code Watcher]"
+        if focus_pipelines:
+            scope_desc = f"focused pipeline(s): {', '.join(focus_pipelines)}"
+        else:
+            scope_desc = "active policy pipelines"
+        print(f"{prefix} Syncing hypothesis ledger for {scope_desc} ({reason})...")
+        mod.run_hypothesis_evolution_cycle(
+            focus_pipelines=focus_pipelines,
+            focus_aspect=focus_aspect,
+            compact_mode=compact_mode,
+        )
         return True
     except Exception as he:
         print(f"[Swarm Code Watcher] Warning during hypothesis cycle ({reason}): {he}")
@@ -1676,6 +1696,159 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
             raise
 
 
+def _query_focused_pipeline_frontier_counts(conn: psycopg.Connection, target_pipelines: list[str]) -> tuple[int, int, int]:
+    """Returns `(pending_cnt, exploring_cnt, graduated_cnt)` strictly for `target_pipelines`."""
+    if not target_pipelines:
+        return 0, 0, 0
+    pend_total = 0
+    expl_total = 0
+    grad_total = 0
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT COUNT(*)
+            FROM bio_domain_atlas
+            WHERE pipeline_family = ANY(%s) AND subtype = 'Swarm_Live_Discovery';
+            """,
+            (target_pipelines,),
+        )
+        grad_total = int(cur.fetchone()[0] or 0)
+        for pid in target_pipelines:
+            cur.execute(
+                """
+                SELECT
+                    (
+                        SELECT COUNT(*) FROM (
+                            SELECT 1 FROM orphan_discoveries
+                            WHERE status = 'Pending' AND family_name LIKE 'Pipeline Scout (%%'
+                              AND family_name LIKE %s
+                            ORDER BY vector_distance ASC, id ASC
+                            LIMIT 500
+                        ) sp
+                    ) + (
+                        SELECT COUNT(*) FROM (
+                            SELECT 1 FROM orphan_discoveries
+                            WHERE status = 'Pending' AND family_name LIKE 'Puzzle Retro-Feed (%%'
+                              AND family_name LIKE %s
+                            ORDER BY vector_distance ASC, id ASC
+                            LIMIT 500
+                        ) pr
+                    ) AS pend_cnt,
+                    (
+                        SELECT COUNT(*) FROM orphan_discoveries
+                        WHERE status = 'Exploring'
+                          AND (family_name LIKE %s OR family_name LIKE %s)
+                    ) AS expl_cnt;
+                """,
+                (
+                    f"Pipeline Scout ({pid} · %",
+                    f"Puzzle Retro-Feed ({pid}%",
+                    f"Pipeline Scout ({pid} · %",
+                    f"Puzzle Retro-Feed ({pid}%",
+                ),
+            )
+            p_c, e_c = cur.fetchone()
+            pend_total += int(p_c or 0)
+            expl_total += int(e_c or 0)
+    return pend_total, expl_total, grad_total
+
+
+def format_focused_boot_checkpoint(
+    active_aspect: str,
+    focus_pipelines: list[str] | None,
+    pass_ring: int,
+    max_out_deg: int,
+    bf_id: int,
+    tpp_bf_id: int,
+    initial_pending: int,
+    tot_rf: int,
+    tot_tpp: int,
+    focused_counts: tuple[int, int, int] = (0, 0, 0),
+) -> str:
+    """Builds a clean boot status line containing ONLY metrics relevant to the active aspect & pipeline focus."""
+    pipes = [p for p in (focus_pipelines or []) if p]
+    if active_aspect == "pocket_3d_specialist":
+        return (
+            f"[Node Focus] Aspect=3D RangeFinder & M-CSA Pockets | "
+            f"3D Cursor ID={bf_id:,} | Scored 3D RF Pairs={tot_rf:,}"
+        )
+    if active_aspect == "tpp_thermo_specialist":
+        return (
+            f"[Node Focus] Aspect=CETSA / TPP Thermal Knockouts | "
+            f"TPP Cursor ID={tpp_bf_id:,} | Mapped TPP Cascades={tot_tpp:,}"
+        )
+    if pipes:
+        p_pend, p_expl, p_grad = focused_counts
+        return (
+            f"[Node Focus] Pipelines={', '.join(pipes)} | "
+            f"Frontier: {p_pend:,} Pending · {p_expl:,} Exploring · +{p_grad:,} Graduated"
+        )
+    if active_aspect == "pipeline_scout":
+        return (
+            f"[Node Focus] Aspect=Pipeline Matrix Sprinter (Shared Weighted Pool) | "
+            f"Frontier Pending={initial_pending:,}"
+        )
+    return (
+        f"[Swarm Checkpoint] Pass-Ring={pass_ring} (max_out_deg={max_out_deg}) | "
+        f"Pool=Shared Weighted | 3D Backfill ID={bf_id:,} | Pending={initial_pending:,}"
+    )
+
+
+def format_focused_wave_log(
+    node_id: str,
+    wave_num: int,
+    mode: str,
+    n_workers: int,
+    max_workers: int,
+    active_aspect: str,
+    focus_pipelines: list[str] | None,
+    wave_steps: int,
+    wave_edges: int,
+    p_add: int,
+    rf_sc: int,
+    tpp_sc: int,
+    grad_cnt: int,
+    avg_ms: float,
+    eps: float,
+    tot_graph: int,
+    tot_rf: int,
+    tot_tpp: int,
+) -> str:
+    """Formats the per-wave CLI log line so out-of-focus steps/counters are completely omitted."""
+    pipes = [p for p in (focus_pipelines or []) if p]
+    focus_tag = f" · Focus={','.join(pipes[:2])}" if pipes else ""
+    header = f"[{node_id} · Wave #{wave_num} | {mode} ({n_workers}W/{max_workers}W){focus_tag}]"
+
+    if active_aspect == "pocket_3d_specialist":
+        return (
+            f"{header} +{p_add} 3D pockets · +{rf_sc} RangeFinder/M-CSA pairs | "
+            f"Step: {avg_ms} ms | Total 3D RF: {tot_rf:,}"
+        )
+    if active_aspect == "tpp_thermo_specialist":
+        return (
+            f"{header} +{tpp_sc} TPP thermal cascades | "
+            f"Step: {avg_ms} ms | Total TPP: {tot_tpp:,}"
+        )
+    if active_aspect == "pipeline_scout" or pipes:
+        parts = [f"+{wave_edges} edges"]
+        if grad_cnt > 0:
+            parts.append(f"+{grad_cnt} graduated")
+        if active_aspect == "all_aspects":
+            if p_add > 0:
+                parts.append(f"+{p_add} pockets")
+            if rf_sc > 0:
+                parts.append(f"+{rf_sc} RF")
+            if tpp_sc > 0:
+                parts.append(f"+{tpp_sc} TPP")
+        return f"{header} +{wave_steps} nodes ({', '.join(parts)}) | Avg: {avg_ms} ms | {eps} edges/s"
+
+    grad_part = f", +{grad_cnt} grad" if grad_cnt > 0 else ""
+    return (
+        f"{header} +{wave_steps} nodes (+{wave_edges} edges{grad_part}, +{p_add} pockets, +{rf_sc} RF, +{tpp_sc} TPP) | "
+        f"Avg: {avg_ms} ms | {eps} edges/s | Graph: {tot_graph:,}"
+    )
+
+
 def run_adaptive_swarm(
     max_cycles: int = 0,
     force_mode: str = "",
@@ -1744,27 +1917,6 @@ def run_adaptive_swarm(
 
     claim_conn = psycopg.connect(DB_URI)
 
-    print("================================================================================")
-    print(
-        f"pg_bio Multi-Node Collaborative Swarm · Node={eff_node_id} (PID {my_pid}) · "
-        f"Aspect={active_aspect} · Max={active_max_w}W"
-    )
-    print(
-        f"[Swarm Checkpoint] Pass-Ring={pass_ring} (max_out_deg={max_out_deg}) | "
-        f"Pinned={active_pinned or 'Shared Weighted Pool'} | 3D Backfill ID={bf_id:,} | Pending={initial_pending:,}"
-    )
-    print("================================================================================")
-
-    if initial_pending == 0 and active_aspect in ("all_aspects", "pipeline_scout"):
-        seeded_boot = seed_guided_substrate_fallback_nodes(claim_conn, target_nodes=16, max_out_degree=_MAX_OUT_DEGREE)
-        for nd in seeded_boot[:8]:
-            expand_dense_node(claim_conn, nd, neighbor_limit=12, ef_search=64)
-        with admin_conn.cursor() as cur:
-            cur.execute("ANALYZE orphan_discoveries;")
-            cur.execute("SELECT COUNT(*) FROM orphan_discoveries WHERE status = 'Pending';")
-            boot_pending = cur.fetchone()[0]
-            print(f"[Swarm Fleet · {eff_node_id}] Pre-seeded Guided Substrate frontier -> {boot_pending:,} Pending edges queued.")
-
     cycle = 0
     total_steps = 0
     total_edges = 0
@@ -1773,12 +1925,12 @@ def run_adaptive_swarm(
     total_tpp_cascades = 0
     last_mode = None
     with admin_conn.cursor() as cur:
-        cur.execute("SELECT COUNT(*) FROM swarm_tpp_knockout_cascades;")
-        tot_tpp = cur.fetchone()[0]
-        if tot_tpp < 60:
-            seeded_tpp = expand_tpp_microprotein_knockouts_batch(cur, batch_size=24, min_edge_id=0)
-            tot_tpp += seeded_tpp
-            save_swarm_checkpoint(cur)
+        if active_aspect in ("all_aspects", "tpp_thermo_specialist") and not active_pinned:
+            cur.execute("SELECT COUNT(*) FROM swarm_tpp_knockout_cascades;")
+            tot_tpp_boot = cur.fetchone()[0]
+            if tot_tpp_boot < 60:
+                expand_tpp_microprotein_knockouts_batch(cur, batch_size=24, min_edge_id=0)
+                save_swarm_checkpoint(cur)
         cur.execute("""
             SELECT
                 GREATEST(
@@ -1788,9 +1940,50 @@ def run_adaptive_swarm(
                 ) AS est_total_edges,
                 (SELECT COUNT(*) FROM orphan_discoveries WHERE rf_score IS NOT NULL) AS tot_rf,
                 (SELECT COUNT(*) FROM swarm_tpp_knockout_cascades) AS tot_tpp_cnt,
-                COALESCE((SELECT MAX(id) FROM orphan_discoveries), 0) AS max_id;
+                COALESCE((SELECT MAX(id) FROM orphan_discoveries), 0) AS max_id,
+                COALESCE((SELECT last_tpp_backfill_id FROM swarm_checkpoint WHERE id = 1), 1) AS tpp_bf_id;
         """)
-        tot_graph, tot_rf, tot_tpp, last_max_id = cur.fetchone()
+        tot_graph, tot_rf, tot_tpp, last_max_id, tpp_bf_id = cur.fetchone()
+
+    boot_pol = get_swarm_policy_state(admin_conn, total_wave_steps=48, include_frontier_counts=False)
+    boot_focus_pipes = list(active_pinned) if active_pinned else (
+        [boot_pol["solo_pipeline_id"]] if boot_pol.get("solo_pipeline_id") else []
+    )
+    boot_focus_counts = (
+        _query_focused_pipeline_frontier_counts(admin_conn, boot_focus_pipes)
+        if boot_focus_pipes else (0, 0, 0)
+    )
+
+    print("================================================================================")
+    print(
+        f"pg_bio Multi-Node Collaborative Swarm · Node={eff_node_id} (PID {my_pid}) · "
+        f"Aspect={active_aspect} · Max={active_max_w}W"
+    )
+    print(
+        format_focused_boot_checkpoint(
+            active_aspect=active_aspect,
+            focus_pipelines=boot_focus_pipes,
+            pass_ring=pass_ring,
+            max_out_deg=max_out_deg,
+            bf_id=bf_id,
+            tpp_bf_id=tpp_bf_id,
+            initial_pending=initial_pending,
+            tot_rf=tot_rf,
+            tot_tpp=tot_tpp,
+            focused_counts=boot_focus_counts,
+        )
+    )
+    print("================================================================================")
+
+    if initial_pending == 0 and active_aspect in ("all_aspects", "pipeline_scout") and not boot_focus_pipes:
+        seeded_boot = seed_guided_substrate_fallback_nodes(claim_conn, target_nodes=16, max_out_degree=_MAX_OUT_DEGREE)
+        for nd in seeded_boot[:8]:
+            expand_dense_node(claim_conn, nd, neighbor_limit=12, ef_search=64)
+        with admin_conn.cursor() as cur:
+            cur.execute("ANALYZE orphan_discoveries;")
+            cur.execute("SELECT COUNT(*) FROM orphan_discoveries WHERE status = 'Pending';")
+            boot_pending = cur.fetchone()[0]
+            print(f"[Swarm Fleet · {eff_node_id}] Pre-seeded Guided Substrate frontier -> {boot_pending:,} Pending edges queued.")
 
     # Lazy on-demand worker connection pool with PostgreSQL max_connections headroom guardrail (up to 32W)
     worker_conns: list = []
@@ -1851,6 +2044,8 @@ def run_adaptive_swarm(
             p_add = 0
             rf_sc = 0
             tpp_sc = 0
+            grad_cnt = 0
+            wave_focus_pipes: list[str] = list(active_pinned) if active_pinned else []
             nodes = []
 
             if active_aspect in ("pocket_3d_specialist", "tpp_thermo_specialist"):
@@ -1926,6 +2121,15 @@ def run_adaptive_swarm(
                 elif active_pol.get("solo_pipeline_id"):
                     prof["mode"] = f"SOLO_{n_workers}W"
                     prof["reason"] = f"100% Solo Focus on {active_pol['solo_pipeline_id']}"
+                    wave_focus_pipes = [active_pol["solo_pipeline_id"]]
+                elif active_pol.get("fallback_effective_pct", 10) == 0:
+                    unpaused_ids = [
+                        p["pipeline_id"]
+                        for p in active_pol.get("pipelines", [])
+                        if not p.get("is_paused") and not p.get("is_hidden") and int(p.get("weight") or 0) > 0
+                    ]
+                    if 0 < len(unpaused_ids) <= 3:
+                        wave_focus_pipes = unpaused_ids
 
                 if not nodes:
                     node_cfg = register_or_heartbeat_research_node(
@@ -1976,7 +2180,7 @@ def run_adaptive_swarm(
 
                 wave_start_max_id = last_max_id
                 with admin_conn.cursor() as cur:
-                    if active_aspect == "all_aspects":
+                    if active_aspect == "all_aspects" and not wave_focus_pipes:
                         p_add, rf_sc = expand_3d_pocket_ranges_batch(
                             cur,
                             batch_size=prof["pocket_batch"],
@@ -1990,7 +2194,7 @@ def run_adaptive_swarm(
                     cur.execute("SELECT COALESCE(MAX(id), %s) FROM orphan_discoveries;", (last_max_id,))
                     last_max_id = cur.fetchone()[0]
                     save_swarm_checkpoint(cur)
-                graduate_pipeline_discoveries_to_atlas(
+                grad_cnt = graduate_pipeline_discoveries_to_atlas(
                     admin_conn,
                     max_per_wave=4,
                     min_edge_id=wave_start_max_id,
@@ -2063,9 +2267,26 @@ def run_adaptive_swarm(
             active_max_w = node_cfg["max_workers"]
 
             print(
-                f"[{eff_node_id} · Wave #{cycle+1} | {prof['mode']} ({n_workers}W/{active_max_w}W)] "
-                f"+{wave_steps} nodes (+{wave_edges} edges, +{p_add} pockets, +{rf_sc} RF, +{tpp_sc} TPP) | "
-                f"Avg: {avg_ms} ms | {eps} edges/s | Graph: {tot_graph:,}"
+                format_focused_wave_log(
+                    node_id=eff_node_id,
+                    wave_num=cycle + 1,
+                    mode=prof["mode"],
+                    n_workers=n_workers,
+                    max_workers=active_max_w,
+                    active_aspect=active_aspect,
+                    focus_pipelines=wave_focus_pipes,
+                    wave_steps=wave_steps,
+                    wave_edges=wave_edges,
+                    p_add=p_add,
+                    rf_sc=rf_sc,
+                    tpp_sc=tpp_sc,
+                    grad_cnt=grad_cnt,
+                    avg_ms=avg_ms,
+                    eps=eps,
+                    tot_graph=tot_graph,
+                    tot_rf=tot_rf,
+                    tot_tpp=tot_tpp,
+                )
             )
 
             # Code Change Observation & Auto-Reload Mechanism (`SwarmCodeChangeWatcher`)
@@ -2077,9 +2298,14 @@ def run_adaptive_swarm(
                 )
                 with admin_conn.cursor() as cur:
                     save_swarm_checkpoint(cur)
-                trigger_hot_reloaded_hypothesis_cycle(
-                    reason=f"Auto-Reload on {', '.join(changed_files)}"
-                )
+                if active_aspect in ("all_aspects", "pipeline_scout"):
+                    trigger_hot_reloaded_hypothesis_cycle(
+                        reason=f"Auto-Reload on {', '.join(changed_files)}",
+                        focus_pipelines=wave_focus_pipes,
+                        focus_aspect=active_aspect,
+                        compact_mode=True,
+                        node_id=eff_node_id,
+                    )
                 if needs_reexec and max_cycles == 0:
                     print(
                         "🚀 [Swarm Code Watcher] `swarm_discovery.py` modified -> "
@@ -2101,12 +2327,27 @@ def run_adaptive_swarm(
                         pass
                     os.execv(sys.executable, [sys.executable] + sys.argv)
 
-            # In-process Pipeline Intelligence Hook (non-blocking background thread)
-            if cycle % 25 == 0 and not getattr(run_adaptive_swarm, "_hyp_thread_busy", False):
+            # In-process Pipeline Intelligence Hook (non-blocking background thread, only on periodic waves & relevant aspects)
+            if (
+                cycle > 0
+                and cycle % 25 == 0
+                and active_aspect in ("all_aspects", "pipeline_scout")
+                and not getattr(run_adaptive_swarm, "_hyp_thread_busy", False)
+            ):
+                _hook_pipes = list(wave_focus_pipes)
+                _hook_aspect = active_aspect
+                _hook_wave = cycle + 1
+
                 def _bg_hyp():
                     run_adaptive_swarm._hyp_thread_busy = True
                     try:
-                        trigger_hot_reloaded_hypothesis_cycle(reason=f"Wave #{cycle+1} Hook")
+                        trigger_hot_reloaded_hypothesis_cycle(
+                            reason=f"Wave #{_hook_wave} Hook",
+                            focus_pipelines=_hook_pipes,
+                            focus_aspect=_hook_aspect,
+                            compact_mode=True,
+                            node_id=eff_node_id,
+                        )
                     finally:
                         run_adaptive_swarm._hyp_thread_busy = False
                 threading.Thread(target=_bg_hyp, daemon=True).start()
