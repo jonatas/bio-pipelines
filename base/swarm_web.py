@@ -11,6 +11,17 @@ try:
 except ImportError:
     from discovery_routes import app
 
+try:
+    from base.swarm_policy import (
+        get_swarm_policy_state,
+        scout_compiled_pipeline_frontier_nodes,
+    )
+except ImportError:
+    from swarm_policy import (
+        get_swarm_policy_state,
+        scout_compiled_pipeline_frontier_nodes,
+    )
+
 DB_URI = os.getenv("PG_BIO_URL", "postgresql://localhost:28818/bio_demo")
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Unset or empty: structures/models in the repository. Made absolute so
@@ -1334,6 +1345,22 @@ HTML_TEMPLATE = """
                 </div>
                 <div id="regime-class-formula" style="font-family:ui-monospace,monospace;font-size:0.69rem;color:#67e8f9;">Pareto = 0.32 · GRAVY_solid + 0.26 · H_Shannon + 0.24 · pH_match + 0.18 · MW_compact</div>
             </div>
+            <div id="live-matrix-policy-strip" style="margin:4px 12px 2px 12px;padding:6px 10px;background:#071022;border:1px solid #1e293b;border-radius:6px;font-size:0.71rem;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span id="lmp-share-badge" style="background:rgba(16,185,129,0.16);border:1px solid #10b981;color:#34d399;padding:1px 7px;border-radius:999px;font-weight:800;font-family:ui-monospace,monospace;">⚡ Share: --%</span>
+                    <span id="lmp-frontier-badge" style="color:#cbd5e1;font-family:ui-monospace,monospace;">Matrix Expansion: <span style="color:#fbbf24;">⏳ 0 Pend</span> · <span style="color:#e879f9;">⚡ 0 Expl</span> · <span style="color:#4ade80;">🆕 +0 Grad</span></span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <button type="button" id="lmp-btn-solo" onclick="toggleMainPipelineSolo()" style="padding:2px 8px;font-size:0.68rem;border-color:#fde047;color:#fde047;background:rgba(250,204,21,0.12);font-weight:700;">🎯 Focus 100%</button>
+                    <button type="button" id="lmp-btn-pause" onclick="toggleMainPipelinePause()" style="padding:2px 8px;font-size:0.68rem;border-color:#38bdf8;color:#38bdf8;background:rgba(56,189,248,0.10);font-weight:700;">⏸ Pause</button>
+                    <button type="button" id="lmp-btn-scout" onclick="scoutMainPipelineNow(this)" style="padding:2px 8px;font-size:0.68rem;border-color:#c084fc;color:#e9d5ff;background:rgba(192,132,252,0.14);font-weight:700;">🚀 Scout +8</button>
+                    <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#cbd5e1;font-weight:700;font-size:0.69rem;" title="Automatically refresh Pending / Exploring matrix cells every 5s without resetting 3D view">
+                        <input type="checkbox" id="live-matrix-sync-chk" switch checked style="accent-color:#34d399;margin:0;cursor:pointer;" />
+                        <span>Live 5s</span>
+                    </label>
+                    <a href="/telemetry#policy-allocator-section" style="color:#38bdf8;text-decoration:none;font-weight:700;font-size:0.69rem;">🎛️ Policy ↗</a>
+                </div>
+            </div>
             <div id="pareto-heatmap"></div>
 
             <div tabindex="0" role="region" aria-labelledby="pareto-table-caption" class="table-wrapper">
@@ -1983,17 +2010,126 @@ HTML_TEMPLATE = """
             }
         }
 
-        function loadPipelineSwarm() {
+        function updateMainPolicyStrip(ps) {
+            if (!ps) return;
+            const shareEl = document.getElementById('lmp-share-badge');
+            const frontEl = document.getElementById('lmp-frontier-badge');
+            const btnSolo = document.getElementById('lmp-btn-solo');
+            const btnPause = document.getElementById('lmp-btn-pause');
+
+            // Hide user-hidden pipelines in the selector dropdown (unless currently selected)
+            const sel = document.getElementById('pipeline-select');
+            if (sel && Array.isArray(ps.hidden_pipelines)) {
+                const hidSet = new Set(ps.hidden_pipelines);
+                Array.from(sel.options).forEach(opt => {
+                    opt.hidden = hidSet.has(opt.value) && opt.value !== sel.value;
+                });
+            }
+
+            if (shareEl) {
+                if (ps.is_solo) {
+                    shareEl.textContent = `🎯 100% SOLO FOCUS (${ps.wave_quota} nodes/wave)`;
+                    shareEl.style.color = '#fde047';
+                    shareEl.style.borderColor = '#facc15';
+                    shareEl.style.background = 'rgba(250,204,21,0.18)';
+                } else if (ps.is_paused || ps.is_hidden) {
+                    shareEl.textContent = `⏸ PAUSED (0% Share · Weight ${ps.weight})`;
+                    shareEl.style.color = '#fb7185';
+                    shareEl.style.borderColor = '#f43f5e';
+                    shareEl.style.background = 'rgba(244,63,94,0.16)';
+                } else {
+                    shareEl.textContent = `⚡ ${Number(ps.effective_share_pct || 0).toFixed(1)}% Share (W=${ps.weight} · ${ps.wave_quota}/wave)`;
+                    shareEl.style.color = '#34d399';
+                    shareEl.style.borderColor = '#10b981';
+                    shareEl.style.background = 'rgba(16,185,129,0.16)';
+                }
+            }
+
+            if (frontEl) {
+                frontEl.innerHTML =
+                    `Live Matrix (+${ps.frontier_anchor_count} M1 × +${ps.frontier_scissor_count} M2): ` +
+                    `<span style="color:#fbbf24;font-weight:700;">⏳ ${ps.pending_count} Pend</span> · ` +
+                    `<span style="color:#e879f9;font-weight:700;">⚡ ${ps.exploring_count} Expl</span> · ` +
+                    `<span style="color:#4ade80;font-weight:700;">🆕 +${ps.graduated_count} Grad</span>`;
+            }
+
+            if (btnSolo) {
+                btnSolo.textContent = ps.is_solo ? '↺ Un-Solo' : '🎯 Focus 100%';
+            }
+            if (btnPause) {
+                btnPause.textContent = (ps.is_paused || ps.is_hidden) ? '▶ Resume' : '⏸ Pause';
+                btnPause.style.color = (ps.is_paused || ps.is_hidden) ? '#34d399' : '#38bdf8';
+                btnPause.style.borderColor = (ps.is_paused || ps.is_hidden) ? '#10b981' : '#38bdf8';
+            }
+        }
+
+        function toggleMainPipelineSolo() {
+            if (!currentSwarmData || !currentSwarmData.policy_status) return;
+            const ps = currentSwarmData.policy_status;
+            const body = ps.is_solo
+                ? { action: 'clear_solo', restore_weights: true }
+                : { action: 'set_solo', pipeline_id: ps.pipeline_id };
+            fetch('/api/swarm_policy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            }).then(() => loadPipelineSwarm(true));
+        }
+
+        function toggleMainPipelinePause() {
+            if (!currentSwarmData || !currentSwarmData.policy_status) return;
+            const ps = currentSwarmData.policy_status;
+            const nextPaused = !(ps.is_paused || ps.is_hidden);
+            fetch('/api/swarm_policy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'update_pipeline',
+                    pipeline_id: ps.pipeline_id,
+                    is_paused: nextPaused,
+                    is_hidden: nextPaused ? ps.is_hidden : false
+                })
+            }).then(() => loadPipelineSwarm(true));
+        }
+
+        function scoutMainPipelineNow(btnEl) {
+            const pid = document.getElementById('pipeline-select').value;
+            if (btnEl) btnEl.textContent = '⏳ Scouting…';
+            fetch('/api/swarm_policy/scout', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pipeline_id: pid, max_seeds: 8 })
+            })
+                .then(() => {
+                    if (btnEl) btnEl.textContent = '🚀 Scout +8';
+                    loadPipelineSwarm(true);
+                })
+                .catch(() => {
+                    if (btnEl) btnEl.textContent = '🚀 Scout +8';
+                });
+        }
+
+        function loadPipelineSwarm(silentRefresh) {
             let pid = document.getElementById('pipeline-select').value;
-            heatmapChart.showLoading({ text: 'Querying pg_bio Domain Atlas...', color: '#38bdf8', textColor: '#fff', maskColor: 'rgba(9,13,22,0.8)' });
+            const u = new URL(window.location);
+            if (u.searchParams.get('pipeline') !== pid) {
+                u.searchParams.set('pipeline', pid);
+                window.history.replaceState({}, '', u);
+            }
+            if (!silentRefresh) {
+                heatmapChart.showLoading({ text: 'Querying pg_bio Domain Atlas...', color: '#38bdf8', textColor: '#fff', maskColor: 'rgba(9,13,22,0.8)' });
+            }
 
             fetch('/api/swarm?pipeline=' + encodeURIComponent(pid))
                 .then(r => r.json())
                 .then(data => {
-                    heatmapChart.hideLoading();
+                    if (!silentRefresh) {
+                        heatmapChart.hideLoading();
+                    }
                     currentSwarmData = data;
                     document.getElementById('swarm-timing-badge').textContent = `pg_bio: ${data.elapsed_ms} ms (${data.anchors.length}×${data.scissors.length})`;
                     document.getElementById('kpi-stoich').textContent = `${data.stoichiometry.w1} : ${data.stoichiometry.w2} : ${data.stoichiometry.w3}`;
+                    updateMainPolicyStrip(data.policy_status);
 
                     if (data.regime_class) {
                         const rc = data.regime_class;
@@ -2011,19 +2147,21 @@ HTML_TEMPLATE = """
                         if (formEl) formEl.textContent = rc.formula_latex || '';
                     }
 
-                    let p = data.preset;
-                    document.getElementById('sl-kcat1').value = p.kcat1;
-                    document.getElementById('sl-km1').value = p.km1;
-                    document.getElementById('sl-kcat2').value = p.kcat2;
-                    document.getElementById('sl-ki').value = p.ki;
-                    document.getElementById('sl-boost').value = p.boost;
-                    syncSliderLabels();
-
                     renderHeatmap(data);
                     renderLeaderboard(data.top_pairs);
 
-                    if (data.top_pairs.length > 0) {
-                        selectPair(data.top_pairs[0].anchor_id, data.top_pairs[0].scissor_id);
+                    if (!silentRefresh) {
+                        let p = data.preset;
+                        document.getElementById('sl-kcat1').value = p.kcat1;
+                        document.getElementById('sl-km1').value = p.km1;
+                        document.getElementById('sl-kcat2').value = p.kcat2;
+                        document.getElementById('sl-ki').value = p.ki;
+                        document.getElementById('sl-boost').value = p.boost;
+                        syncSliderLabels();
+
+                        if (data.top_pairs.length > 0) {
+                            selectPair(data.top_pairs[0].anchor_id, data.top_pairs[0].scissor_id);
+                        }
                     }
                 });
         }
@@ -2055,6 +2193,34 @@ HTML_TEMPLATE = """
             renderPhaseWalkthrough();
         }
 
+        function formatMatrixAxisTag(item) {
+            if (!item) return '';
+            const st = item.swarm_state || 'validated';
+            if (st === 'exploring') return '⚡ ' + item.id;
+            if (st === 'pending') return '⏳ ' + item.id;
+            if (st === 'new') return '🆕 ' + item.id;
+            if (st === 'hub') return '★ ' + item.id;
+            return item.id;
+        }
+
+        function matrixAxisColor(item, defaultCol) {
+            if (!item) return defaultCol;
+            const st = item.swarm_state || 'validated';
+            if (st === 'exploring') return '#e879f9';
+            if (st === 'pending') return '#fbbf24';
+            if (st === 'new') return '#4ade80';
+            if (st === 'hub') return '#34d399';
+            return defaultCol;
+        }
+
+        function statePillHtml(st) {
+            if (st === 'exploring') return `<span style="background:rgba(232,121,249,0.22);border:1px solid #e879f9;color:#f5d0fe;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">⚡ EXPLORING</span>`;
+            if (st === 'pending') return `<span style="background:rgba(245,158,11,0.22);border:1px dashed #f59e0b;color:#fde047;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">⏳ PENDING</span>`;
+            if (st === 'new') return `<span style="background:rgba(74,222,128,0.2);border:1px solid #4ade80;color:#86efac;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">🆕 GRADUATED</span>`;
+            if (st === 'hub') return `<span style="background:rgba(16,185,129,0.2);border:1px solid #10b981;color:#34d399;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">★ HUB</span>`;
+            return '';
+        }
+
         function renderHeatmap(data) {
             let xLabels = data.scissors.map(s => s.id);
             let yLabels = data.anchors.map(a => a.id);
@@ -2066,7 +2232,7 @@ HTML_TEMPLATE = """
                     backgroundColor: 'rgba(2,6,23,0.96)',
                     borderColor: '#38bdf8',
                     textStyle: { color: '#fff', fontSize: 12 },
-                    extraCssText: 'max-width: min(410px, calc(100vw - 24px)); white-space: normal; word-break: break-word; line-height: 1.45; box-shadow: 0 14px 36px rgba(0,0,0,0.85); z-index: 9999;',
+                    extraCssText: 'max-width: min(430px, calc(100vw - 24px)); white-space: normal; word-break: break-word; line-height: 1.45; box-shadow: 0 14px 36px rgba(0,0,0,0.85); z-index: 9999;',
                     position: function(point, params, dom, rect, size) {
                         const viewW = size.viewSize[0];
                         const viewH = size.viewSize[1];
@@ -2094,23 +2260,55 @@ HTML_TEMPLATE = """
                         return [x, y];
                     },
                     formatter: function(params) {
-                        let s = data.scissors[params.value[0]];
-                        let a = data.anchors[params.value[1]];
-                        return `<b>Anchor (M1):</b> ${a.id} (${a.org}) | GRAVY: ${a.gravy}<br>` +
-                               `<b>Scissor (M2):</b> ${s.id} (${s.org}) | MW: ${s.mw} kDa, pI: ${s.pi}<br>` +
-                               `<span style="color:#34d399">Pareto Score: <b>${params.value[2].toFixed(4)}</b></span>`;
+                        const vArr = Array.isArray(params.value) ? params.value : (params.data && params.data.value ? params.data.value : null);
+                        if (!vArr) return '';
+                        let s = data.scissors[vArr[0]];
+                        let a = data.anchors[vArr[1]];
+                        if (!a || !s) return '';
+                        let scoutNote = '';
+                        if (a.bait_hub || s.bait_hub) {
+                            const parts = [];
+                            if (a.bait_hub) parts.push(`M1 scouted from <b>${a.bait_hub}</b> (d=${a.vec_dist})`);
+                            if (s.bait_hub) parts.push(`M2 scouted from <b>${s.bait_hub}</b> (d=${s.vec_dist})`);
+                            scoutNote = `<br><span style="color:#fde047;font-size:11px;">🛰️ ${parts.join(' · ')}</span>`;
+                        }
+                        return `<b>Anchor (M1):</b> ${a.id} ${statePillHtml(a.swarm_state)} (${a.org}) | GRAVY: ${a.gravy}<br>` +
+                               `<b>Scissor (M2):</b> ${s.id} ${statePillHtml(s.swarm_state)} (${s.org}) | MW: ${s.mw} kDa, pI: ${s.pi}<br>` +
+                               `<span style="color:#34d399">Pareto Score: <b>${Number(vArr[2]).toFixed(4)}</b></span>` +
+                               scoutNote;
                     }
                 },
-                grid: { top: '5%', bottom: '19%', left: '16%', right: '12%' },
+                grid: { top: '5%', bottom: '20%', left: '18%', right: '12%' },
                 xAxis: {
                     type: 'category',
                     data: xLabels,
-                    axisLabel: { rotate: 45, fontSize: 10, color: '#94a3b8' }
+                    axisLabel: {
+                        rotate: 45,
+                        fontSize: 9.5,
+                        formatter: function(val) {
+                            const s = data.scissors.find(x => x.id === val);
+                            return formatMatrixAxisTag(s);
+                        },
+                        color: function(val) {
+                            const s = data.scissors.find(x => x.id === val);
+                            return matrixAxisColor(s, '#94a3b8');
+                        }
+                    }
                 },
                 yAxis: {
                     type: 'category',
                     data: yLabels,
-                    axisLabel: { fontSize: 10, color: '#38bdf8' }
+                    axisLabel: {
+                        fontSize: 9.5,
+                        formatter: function(val) {
+                            const a = data.anchors.find(x => x.id === val);
+                            return formatMatrixAxisTag(a);
+                        },
+                        color: function(val) {
+                            const a = data.anchors.find(x => x.id === val);
+                            return matrixAxisColor(a, '#38bdf8');
+                        }
+                    }
                 },
                 visualMap: {
                     min: data.min_score,
@@ -2134,10 +2332,11 @@ HTML_TEMPLATE = """
             heatmapChart.setOption(option);
             heatmapChart.off('click');
             heatmapChart.on('click', function(params) {
-                if (!params.value) return;
-                let s = data.scissors[params.value[0]];
-                let a = data.anchors[params.value[1]];
-                selectPair(a.id, s.id);
+                const vArr = Array.isArray(params.value) ? params.value : (params.data && params.data.value ? params.data.value : null);
+                if (!vArr) return;
+                let s = data.scissors[vArr[0]];
+                let a = data.anchors[vArr[1]];
+                if (a && s) selectPair(a.id, s.id);
             });
         }
 
@@ -3326,7 +3525,13 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
             }
             updateCutControlsUI();
             startCutAnimationLoop();
-            loadPipelineSwarm();
+            loadPipelineSwarm(false);
+            setInterval(() => {
+                const chk = document.getElementById('live-matrix-sync-chk');
+                if (chk && chk.checked && !document.hidden) {
+                    loadPipelineSwarm(true);
+                }
+            }, 5000);
         })();
 
         function spinRandomPair() {
@@ -3344,6 +3549,11 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                 if (inp) inp.focus();
             }
         });
+    </script>
+    <script type="module">
+        if (!('switch' in HTMLInputElement.prototype)) {
+            import('https://esm.sh/input-switch-polyfill').catch(() => {});
+        }
     </script>
 </body>
 </html>
@@ -3386,40 +3596,50 @@ def api_swarm():
                            ROUND(a.gravy_hydropathy::numeric, 3) AS gravy,
                            ROUND(a.shannon_entropy::numeric, 3) AS entropy,
                            (a.uniprot_id IN (SELECT uid FROM locked_hubs)) AS is_hub,
+                           (a.subtype = 'Swarm_Live_Discovery') AS is_new,
                            NTILE(12) OVER (
                                ORDER BY (a.uniprot_id IN (SELECT uid FROM locked_hubs)) DESC,
+                                        (a.subtype = 'Swarm_Live_Discovery') DESC,
                                         a.gravy_hydropathy DESC, a.shannon_entropy DESC
                            ) AS bucket
                     FROM bio_domain_atlas a
                     WHERE a.pipeline_family = %s AND a.module_role = 'M1_Anchor'
                 ),
                 hub_rows AS (
-                    SELECT DISTINCT ON (uniprot_id) uniprot_id, organism_name, gravy, entropy, is_hub, 0 AS bucket
+                    SELECT DISTINCT ON (uniprot_id) uniprot_id, organism_name, gravy, entropy, is_hub, is_new, 0 AS bucket
                     FROM ranked_a
                     WHERE is_hub
                 ),
                 bucket_rows AS (
-                    SELECT DISTINCT ON (bucket) uniprot_id, organism_name, gravy, entropy, is_hub, bucket
+                    SELECT DISTINCT ON (bucket) uniprot_id, organism_name, gravy, entropy, is_hub, is_new, bucket
                     FROM ranked_a
                     WHERE uniprot_id NOT IN (SELECT uniprot_id FROM hub_rows)
-                    ORDER BY bucket ASC, gravy DESC
+                    ORDER BY bucket ASC, is_new DESC, gravy DESC
                 ),
                 combined_a AS (
                     SELECT * FROM hub_rows
                     UNION ALL
                     SELECT * FROM bucket_rows
                 )
-                SELECT uniprot_id, organism_name, gravy, entropy, is_hub
+                SELECT uniprot_id, organism_name, gravy, entropy, is_hub, is_new
                 FROM combined_a
-                ORDER BY is_hub DESC, (uniprot_id = 'Q9Y261') DESC, (uniprot_id = 'P10242') DESC, bucket ASC, gravy DESC
+                ORDER BY is_hub DESC, (uniprot_id = 'Q9Y261') DESC, (uniprot_id = 'P10242') DESC, is_new DESC, bucket ASC, gravy DESC
                 LIMIT 12;
                 """,
                 (pid, pid, pid),
             )
             anchors = [
-                {"id": r[0], "org": r[1], "gravy": float(r[2]), "entropy": float(r[3]), "is_hub": bool(r[4])}
+                {
+                    "id": r[0],
+                    "org": r[1],
+                    "gravy": float(r[2]),
+                    "entropy": float(r[3]),
+                    "is_hub": bool(r[4]),
+                    "swarm_state": "hub" if bool(r[4]) else ("new" if bool(r[5]) else "validated"),
+                }
                 for r in cur.fetchall()
             ]
+            validated_anchor_count = len(anchors)
 
             # Sample 16 diverse scissors spanning pI and MW, always prioritizing locked puzzle scissors (e.g. Q92769 HDAC2)
             cur.execute(
@@ -3442,8 +3662,10 @@ def api_swarm():
                            ROUND(s.isoelectric_pi::numeric, 2) AS pi,
                            ROUND(s.shannon_entropy::numeric, 3) AS entropy,
                            (s.uniprot_id IN (SELECT uid FROM locked_scissors)) AS is_hub,
+                           (s.subtype = 'Swarm_Live_Discovery') AS is_new,
                            NTILE(16) OVER (
                                ORDER BY (s.uniprot_id IN (SELECT uid FROM locked_scissors)) DESC,
+                                        (s.subtype = 'Swarm_Live_Discovery') DESC,
                                         (s.shannon_entropy >= 4.05 AND ABS(s.isoelectric_pi - %s) <= 1.8) DESC,
                                         ABS(s.isoelectric_pi - %s) ASC, s.shannon_entropy DESC
                            ) AS bucket
@@ -3452,32 +3674,182 @@ def api_swarm():
                       AND s.mw_kda BETWEEN 16.0 AND 75.0
                 ),
                 hub_s AS (
-                    SELECT DISTINCT ON (uniprot_id) uniprot_id, organism_name, mw, pi, entropy, is_hub, 0 AS bucket
+                    SELECT DISTINCT ON (uniprot_id) uniprot_id, organism_name, mw, pi, entropy, is_hub, is_new, 0 AS bucket
                     FROM ranked_s
                     WHERE is_hub
                 ),
                 bucket_s AS (
-                    SELECT DISTINCT ON (bucket) uniprot_id, organism_name, mw, pi, entropy, is_hub, bucket
+                    SELECT DISTINCT ON (bucket) uniprot_id, organism_name, mw, pi, entropy, is_hub, is_new, bucket
                     FROM ranked_s
                     WHERE uniprot_id NOT IN (SELECT uniprot_id FROM hub_s)
-                    ORDER BY bucket ASC, entropy DESC
+                    ORDER BY bucket ASC, is_new DESC, entropy DESC
                 ),
                 combined_s AS (
                     SELECT * FROM hub_s
                     UNION ALL
                     SELECT * FROM bucket_s
                 )
-                SELECT uniprot_id, organism_name, mw, pi, entropy, is_hub
+                SELECT uniprot_id, organism_name, mw, pi, entropy, is_hub, is_new
                 FROM combined_s
-                ORDER BY is_hub DESC, (uniprot_id = 'Q92769') DESC, bucket ASC, entropy DESC
+                ORDER BY is_hub DESC, (uniprot_id = 'Q92769') DESC, is_new DESC, bucket ASC, entropy DESC
                 LIMIT 16;
                 """,
                 (pid, pid, preset["ph"], preset["ph"], pid),
             )
             scissors = [
-                {"id": r[0], "org": r[1], "mw": float(r[2]), "pi": float(r[3]), "entropy": float(r[4]), "is_hub": bool(r[5])}
+                {
+                    "id": r[0],
+                    "org": r[1],
+                    "mw": float(r[2]),
+                    "pi": float(r[3]),
+                    "entropy": float(r[4]),
+                    "is_hub": bool(r[5]),
+                    "swarm_state": "hub" if bool(r[5]) else ("new" if bool(r[6]) else "validated"),
+                }
                 for r in cur.fetchall()
             ]
+            validated_scissor_count = len(scissors)
+
+            # Live Swarm Policy & Pending / Exploring Matrix Expansion Band
+            pol_state = get_swarm_policy_state(conn, total_wave_steps=72, include_frontier_counts=False)
+            my_pol = next((x for x in pol_state["pipelines"] if x["pipeline_id"] == pid), None) or {
+                "pipeline_id": pid,
+                "weight": 50,
+                "effective_share_pct": 5.0,
+                "wave_quota": 4,
+                "is_paused": False,
+                "is_hidden": False,
+                "graduated_count": 0,
+            }
+            hidden_pipelines = [x["pipeline_id"] for x in pol_state["pipelines"] if x.get("is_hidden")]
+
+            def _fetch_live_frontier_for_pid():
+                cur.execute(
+                    """
+                    WITH live_cand AS (
+                        (
+                            SELECT orphan_id, bait_id, family_name, status, vector_distance
+                            FROM orphan_discoveries
+                            WHERE status = 'Exploring'
+                              AND (family_name LIKE %s OR family_name LIKE %s)
+                            LIMIT 24
+                        )
+                        UNION ALL
+                        (
+                            SELECT orphan_id, bait_id, family_name, status, vector_distance
+                            FROM orphan_discoveries
+                            WHERE status = 'Pending' AND family_name LIKE 'Pipeline Scout (%%'
+                              AND family_name LIKE %s
+                            ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
+                            LIMIT 32
+                        )
+                        UNION ALL
+                        (
+                            SELECT orphan_id, bait_id, family_name, status, vector_distance
+                            FROM orphan_discoveries
+                            WHERE status = 'Pending' AND family_name LIKE 'Puzzle Retro-Feed (%%'
+                              AND family_name LIKE %s
+                            ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
+                            LIMIT 24
+                        )
+                    )
+                    SELECT DISTINCT ON (lc.orphan_id)
+                        lc.orphan_id,
+                        lc.bait_id,
+                        lc.family_name,
+                        lc.status,
+                        ROUND(lc.vector_distance::numeric, 4)::float8 AS vdist,
+                        COALESCE(NULLIF(split_part(split_part(p.name, 'OS=', 2), ' OX=', 1), ''), 'Extremophile sp.') AS org_name,
+                        ROUND((molecular_weight(p.sequence) / 1000.0)::numeric, 1)::float8 AS mw_kda,
+                        ROUND(isoelectric_point(p.sequence)::numeric, 2)::float8 AS pi_val,
+                        ROUND(gravy_score(p.sequence)::numeric, 3)::float8 AS gravy_val,
+                        ROUND(sequence_entropy(p.sequence)::numeric, 3)::float8 AS ent_val
+                    FROM live_cand lc
+                    JOIN proteins p ON p.uniprot_id = lc.orphan_id
+                    ORDER BY lc.orphan_id, (lc.status = 'Exploring') DESC, lc.vector_distance ASC;
+                    """,
+                    (
+                        f"Pipeline Scout ({pid} · %",
+                        f"Puzzle Retro-Feed ({pid}%",
+                        f"Pipeline Scout ({pid} · %",
+                        f"Puzzle Retro-Feed ({pid}%",
+                    ),
+                )
+                return cur.fetchall()
+
+            live_rows = _fetch_live_frontier_for_pid()
+            if len(live_rows) < 4 and not my_pol.get("is_paused") and not my_pol.get("is_hidden"):
+                scout_compiled_pipeline_frontier_nodes(conn, pid, max_seeds=8)
+                live_rows = _fetch_live_frontier_for_pid()
+
+            existing_a_ids = {a["id"] for a in anchors}
+            existing_s_ids = {s["id"] for s in scissors}
+            live_rows.sort(key=lambda r: (0 if r[3] == "Exploring" else 1, r[4]))
+
+            frontier_anchors = []
+            frontier_scissors = []
+            pend_total = sum(1 for r in live_rows if r[3] == "Pending")
+            expl_total = sum(1 for r in live_rows if r[3] == "Exploring")
+
+            for uid_f, bait_f, fam_f, st_f, vdist_f, org_f, mw_f, pi_f, gravy_f, ent_f in live_rows:
+                sw_state = "exploring" if st_f == "Exploring" else "pending"
+                wants_anchor = ("M1_Anchor" in fam_f) or ("Missing M1" in fam_f)
+                wants_scissor = ("M2_Scissor" in fam_f) or ("Missing M2" in fam_f)
+                if not wants_anchor and not wants_scissor:
+                    wants_anchor = len(frontier_anchors) <= len(frontier_scissors)
+                    wants_scissor = not wants_anchor
+
+                if wants_anchor and uid_f not in existing_a_ids and len(frontier_anchors) < 4:
+                    existing_a_ids.add(uid_f)
+                    frontier_anchors.append(
+                        {
+                            "id": uid_f,
+                            "org": org_f,
+                            "gravy": float(gravy_f),
+                            "entropy": float(ent_f),
+                            "is_hub": False,
+                            "swarm_state": sw_state,
+                            "bait_hub": bait_f,
+                            "vec_dist": float(vdist_f),
+                        }
+                    )
+                elif wants_scissor and uid_f not in existing_s_ids and len(frontier_scissors) < 4:
+                    existing_s_ids.add(uid_f)
+                    frontier_scissors.append(
+                        {
+                            "id": uid_f,
+                            "org": org_f,
+                            "mw": float(mw_f),
+                            "pi": float(pi_f),
+                            "entropy": float(ent_f),
+                            "is_hub": False,
+                            "swarm_state": sw_state,
+                            "bait_hub": bait_f,
+                            "vec_dist": float(vdist_f),
+                        }
+                    )
+
+            anchors.extend(frontier_anchors)
+            scissors.extend(frontier_scissors)
+
+            policy_status = {
+                "pipeline_id": pid,
+                "weight": int(my_pol.get("weight", 50)),
+                "effective_share_pct": float(my_pol.get("effective_share_pct", 0.0)),
+                "wave_quota": int(my_pol.get("wave_quota", 0)),
+                "is_paused": bool(my_pol.get("is_paused", False)),
+                "is_hidden": bool(my_pol.get("is_hidden", False)),
+                "is_solo": pol_state.get("solo_pipeline_id") == pid,
+                "solo_pipeline_id": pol_state.get("solo_pipeline_id"),
+                "pending_count": pend_total,
+                "exploring_count": expl_total,
+                "graduated_count": int(my_pol.get("graduated_count", 0)),
+                "validated_anchor_count": validated_anchor_count,
+                "validated_scissor_count": validated_scissor_count,
+                "frontier_anchor_count": len(frontier_anchors),
+                "frontier_scissor_count": len(frontier_scissors),
+                "hidden_pipelines": hidden_pipelines,
+            }
 
             regime_cls_key = PIPELINE_TO_REGIME_CLASS.get(pid, "interfacial_hydrophobic_polymer")
             regime_cls_meta = PIPELINE_REGIME_CLASSES[regime_cls_key]
@@ -3516,16 +3888,40 @@ def api_swarm():
                         scissor_is_hub=bool(s.get("is_hub")),
                     )
                     scores.append(score)
-                    matrix_cells.append([x_idx, y_idx, score])
+                    a_st = a.get("swarm_state", "validated")
+                    s_st = s.get("swarm_state", "validated")
+                    if a_st == "exploring" or s_st == "exploring":
+                        cell_obj = {
+                            "value": [x_idx, y_idx, score],
+                            "cell_state": "exploring",
+                            "itemStyle": {"borderColor": "#e879f9", "borderWidth": 2.2},
+                        }
+                    elif a_st == "pending" or s_st == "pending":
+                        cell_obj = {
+                            "value": [x_idx, y_idx, score],
+                            "cell_state": "pending",
+                            "itemStyle": {"borderColor": "#f59e0b", "borderWidth": 1.8, "borderType": "dashed"},
+                        }
+                    elif a_st == "new" or s_st == "new":
+                        cell_obj = {
+                            "value": [x_idx, y_idx, score],
+                            "cell_state": "new",
+                            "itemStyle": {"borderColor": "#4ade80", "borderWidth": 1.8},
+                        }
+                    else:
+                        cell_obj = [x_idx, y_idx, score]
+                    matrix_cells.append(cell_obj)
                     all_pairs.append(
                         {
                             "anchor_id": a["id"],
                             "anchor_org": a["org"],
                             "anchor_gravy": a["gravy"],
+                            "anchor_state": a_st,
                             "scissor_id": s["id"],
                             "scissor_org": s["org"],
                             "scissor_pi": s["pi"],
                             "scissor_entropy": s["entropy"],
+                            "scissor_state": s_st,
                             "is_hub": bool(a.get("is_hub") or s.get("is_hub")),
                             "effective_ki": eff_ki_pair,
                             "pareto_score": score,
@@ -3726,6 +4122,7 @@ def api_swarm():
                 "balance": round(bal, 4),
             },
             "phase_validation": phase_validation,
+            "policy_status": policy_status,
             "elapsed_ms": elapsed_ms,
         }
     )

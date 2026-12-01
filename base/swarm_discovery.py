@@ -11,6 +11,21 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import psycopg
 import numpy as np
 
+try:
+    from base.swarm_policy import (
+        claim_policy_weighted_wave_nodes,
+        ensure_swarm_policy_tables,
+        graduate_pipeline_discoveries_to_atlas,
+        seed_guided_substrate_fallback_nodes,
+    )
+except ImportError:
+    from swarm_policy import (
+        claim_policy_weighted_wave_nodes,
+        ensure_swarm_policy_tables,
+        graduate_pipeline_discoveries_to_atlas,
+        seed_guided_substrate_fallback_nodes,
+    )
+
 DB_URI = os.getenv("PG_BIO_URL", "postgresql://jonatas@localhost:28818/bio_demo")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Unset or empty: structures/models in the repository. Made absolute so
@@ -61,7 +76,7 @@ class SwarmCodeChangeWatcher:
         self.reload_count += 1
         self.last_changed_files = sorted(changed)
         self.last_reload_at = datetime.datetime.now().isoformat(timespec="seconds")
-        needs_reexec = "swarm_discovery.py" in changed
+        needs_reexec = "swarm_discovery.py" in changed or "swarm_policy.py" in changed
         return True, self.last_changed_files, needs_reexec
 
 
@@ -1513,7 +1528,7 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                         ORDER BY p2.embedding <=> pp.embedding ASC
                         LIMIT %s
                     ) p ON TRUE
-                    WHERE (p.embedding <=> pp.embedding) <= 0.25
+                    WHERE (p.embedding <=> pp.embedding) <= %s
                       AND NOT EXISTS (
                           SELECT 1 FROM existing_edges ee
                           WHERE ee.orphan_id = p.uniprot_id
@@ -1565,7 +1580,16 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                     ELSE 0.0 END,
                     sc.lineage_id
                 FROM scored sc;
-            """, (cached_parent_org, current_node, current_node, hnsw_candidate_window, neighbor_limit, _MAX_OUT_DEGREE, family_name))
+            """, (
+                cached_parent_org,
+                current_node,
+                current_node,
+                hnsw_candidate_window,
+                0.58 if str(family_name or "").startswith("Pipeline Scout (") else 0.25,
+                neighbor_limit,
+                _MAX_OUT_DEGREE,
+                family_name,
+            ))
             inserted = cur.rowcount
 
             cur.execute("""
@@ -1625,16 +1649,18 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
     )
     print("================================================================================")
 
-    # If the Pending frontier is empty on boot, pre-seed a wave immediately so Pending > 0 before workers start
+    ensure_swarm_policy_tables(admin_conn)
+
+    # If the Pending frontier is empty on boot, pre-seed a guided substrate wave (NEVER random/alphabetical)
     if initial_pending == 0:
-        seeded_boot = seed_unexpanded_proteome_islands(claim_conn, target_nodes=16)
+        seeded_boot = seed_guided_substrate_fallback_nodes(claim_conn, target_nodes=16, max_out_degree=_MAX_OUT_DEGREE)
         for nd in seeded_boot[:8]:
             expand_dense_node(claim_conn, nd, neighbor_limit=12, ef_search=64)
         with admin_conn.cursor() as cur:
             cur.execute("ANALYZE orphan_discoveries;")
             cur.execute("SELECT COUNT(*) FROM orphan_discoveries WHERE status = 'Pending';")
             boot_pending = cur.fetchone()[0]
-            print(f"[Swarm Governor] Pre-seeded Pass-{_PASS_RING} frontier -> {boot_pending:,} Pending edges queued.")
+            print(f"[Swarm Governor] Pre-seeded Guided Substrate frontier -> {boot_pending:,} Pending edges queued.")
 
     cycle = 0
     total_steps = 0
@@ -1677,6 +1703,39 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
             sleep_s = prof["sleep_sec"]
             steps_mult = prof.get("steps_mult", 6)
 
+            steps_per_wave = n_workers * steps_mult
+            wave_t0 = time.perf_counter()
+            latencies = []
+            wave_edges = 0
+
+            # User-Steered Policy Allocator (Zero-Random Weighted Pipeline Scouting + Guided Fallback)
+            nodes, active_pol = claim_policy_weighted_wave_nodes(
+                claim_conn,
+                steps_per_wave=steps_per_wave,
+                max_out_degree=_MAX_OUT_DEGREE,
+                open_puzzle_scouter=retro_feed_open_puzzle_frontier_nodes,
+                dense_frontier_claimer=claim_dense_frontier_batch,
+            )
+
+            eff_cap = active_pol.get("effective_worker_cap")
+            if eff_cap == 0:
+                if last_mode != "POLICY_PAUSED_0W":
+                    print("\n[Swarm Policy] All pipelines paused & Fallback=0% -> Entering 0W Idle Sleep.")
+                    last_mode = "POLICY_PAUSED_0W"
+                cycle += 1
+                if max_cycles > 0 and cycle >= max_cycles:
+                    break
+                time.sleep(2.0)
+                continue
+
+            if eff_cap is not None and eff_cap > 0 and eff_cap < n_workers:
+                n_workers = max(1, int(eff_cap))
+                prof["mode"] = f"POLICY_ECO_{n_workers}W"
+                prof["reason"] = f"Active pipelines idle/paused -> Eco Fallback Cap ({n_workers}W)"
+            elif active_pol.get("solo_pipeline_id"):
+                prof["mode"] = f"SOLO_{n_workers}W"
+                prof["reason"] = f"100% Solo Focus on {active_pol['solo_pipeline_id']}"
+
             if prof["mode"] != last_mode:
                 print(
                     f"\n[Swarm Governor] Regime -> {prof['mode']} | Workers={n_workers} | "
@@ -1684,39 +1743,7 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                 )
                 last_mode = prof["mode"]
 
-            steps_per_wave = n_workers * steps_mult
-            wave_t0 = time.perf_counter()
-            latencies = []
-            wave_edges = 0
-
-            # Claim a deduplicated batch of the closest unexpanded frontier nodes
-            nodes = []
-            # Closed-Loop Puzzle Retro-Feeding: Every 5th wave, inject up to 6 frontier nodes from active open puzzle genera
-            if cycle % 5 == 0:
-                retro_nodes = retro_feed_open_puzzle_frontier_nodes(claim_conn, max_seeds=min(6, steps_per_wave // 3))
-                if retro_nodes:
-                    nodes.extend(retro_nodes)
-            for _ in range(3):
-                if len(nodes) >= steps_per_wave:
-                    break
-                more = claim_dense_frontier_batch(claim_conn, target_nodes=steps_per_wave - len(nodes))
-                if not more:
-                    break
-                nodes.extend(more)
-
-            # If the Pending frontier is exhausted (0 Pending), automatically jump into unvisited Dark Proteome islands
-            if len(nodes) < steps_per_wave:
-                seeded = seed_unexpanded_proteome_islands(claim_conn, target_nodes=steps_per_wave - len(nodes))
-                if seeded:
-                    nodes.extend(seeded)
-
             if not nodes:
-                # An exhausted frontier still costs a wave. Without this the
-                # cycle counter never advances, so --cycles=N never returns
-                # and a bounded run waits for a frontier that may never come:
-                # on a database whose proteins have no embeddings, both
-                # claim_dense_frontier_batch and
-                # seed_unexpanded_proteome_islands come back empty for ever.
                 cycle += 1
                 if max_cycles > 0 and cycle >= max_cycles:
                     print(
@@ -1724,8 +1751,10 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                         "nothing left to expand."
                     )
                     break
-                time.sleep(1.0)
+                time.sleep(1.5)
                 continue
+
+            n_workers = max(1, min(n_workers, len(nodes)))
 
             def _run_worker_chain(w_idx):
                 local_lats = []
@@ -1746,7 +1775,8 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                 latencies.extend(l_list)
                 wave_edges += e_cnt
 
-            # Incrementally score newly discovered 3D RangeFinder pairs & Microprotein TPP Knockout Cascades
+            # Incrementally score newly discovered 3D RangeFinder pairs, TPP Cascades, and Graduate Pipeline Discoveries
+            wave_start_max_id = last_max_id
             with admin_conn.cursor() as cur:
                 p_add, rf_sc = expand_3d_pocket_ranges_batch(
                     cur,
@@ -1761,6 +1791,12 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                 cur.execute("SELECT COALESCE(MAX(id), %s) FROM orphan_discoveries;", (last_max_id,))
                 last_max_id = cur.fetchone()[0]
                 save_swarm_checkpoint(cur)
+            graduate_pipeline_discoveries_to_atlas(
+                admin_conn,
+                max_per_wave=3,
+                min_edge_id=wave_start_max_id,
+                explored_nodes=nodes,
+            )
 
             wave_wall_s = max(time.perf_counter() - wave_t0, 1e-4)
             wave_steps = max(len(latencies), 1)
