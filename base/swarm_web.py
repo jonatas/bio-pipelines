@@ -13,11 +13,13 @@ except ImportError:
 
 try:
     from base.swarm_policy import (
+        get_research_fleet_state,
         get_swarm_policy_state,
         scout_compiled_pipeline_frontier_nodes,
     )
 except ImportError:
     from swarm_policy import (
+        get_research_fleet_state,
         get_swarm_policy_state,
         scout_compiled_pipeline_frontier_nodes,
     )
@@ -2046,11 +2048,17 @@ HTML_TEMPLATE = """
             }
 
             if (frontEl) {
+                const fnodes = Array.isArray(ps.active_fleet_nodes) ? ps.active_fleet_nodes : [];
+                const pinnedNames = fnodes.filter(n => n.pinned).map(n => n.node_id);
+                const fleetNote = fnodes.length
+                    ? ` · <span style="color:#7dd3fc;font-weight:700;" title="Active collaborative research nodes scouting this pipeline">${pinnedNames.length ? '📌 ' + pinnedNames.join(', ') : '🖥️ ' + fnodes.length + ' Node' + (fnodes.length > 1 ? 's' : '')} (${ps.cluster_total_workers || 0}W)</span>`
+                    : '';
                 frontEl.innerHTML =
                     `Live Matrix (+${ps.frontier_anchor_count} M1 × +${ps.frontier_scissor_count} M2): ` +
                     `<span style="color:#fbbf24;font-weight:700;">⏳ ${ps.pending_count} Pend</span> · ` +
                     `<span style="color:#e879f9;font-weight:700;">⚡ ${ps.exploring_count} Expl</span> · ` +
-                    `<span style="color:#4ade80;font-weight:700;">🆕 +${ps.graduated_count} Grad</span>`;
+                    `<span style="color:#4ade80;font-weight:700;">🆕 +${ps.graduated_count} Grad</span>` +
+                    fleetNote;
             }
 
             if (btnSolo) {
@@ -2213,8 +2221,11 @@ HTML_TEMPLATE = """
             return defaultCol;
         }
 
-        function statePillHtml(st) {
-            if (st === 'exploring') return `<span style="background:rgba(232,121,249,0.22);border:1px solid #e879f9;color:#f5d0fe;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">⚡ EXPLORING</span>`;
+        function statePillHtml(st, leasedNode) {
+            if (st === 'exploring') {
+                const ndTag = leasedNode ? ` · ${leasedNode}` : '';
+                return `<span style="background:rgba(232,121,249,0.22);border:1px solid #e879f9;color:#f5d0fe;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">⚡ EXPLORING${ndTag}</span>`;
+            }
             if (st === 'pending') return `<span style="background:rgba(245,158,11,0.22);border:1px dashed #f59e0b;color:#fde047;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">⏳ PENDING</span>`;
             if (st === 'new') return `<span style="background:rgba(74,222,128,0.2);border:1px solid #4ade80;color:#86efac;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">🆕 GRADUATED</span>`;
             if (st === 'hub') return `<span style="background:rgba(16,185,129,0.2);border:1px solid #10b981;color:#34d399;padding:0 5px;border-radius:999px;font-size:10px;font-weight:800;">★ HUB</span>`;
@@ -2272,8 +2283,8 @@ HTML_TEMPLATE = """
                             if (s.bait_hub) parts.push(`M2 scouted from <b>${s.bait_hub}</b> (d=${s.vec_dist})`);
                             scoutNote = `<br><span style="color:#fde047;font-size:11px;">🛰️ ${parts.join(' · ')}</span>`;
                         }
-                        return `<b>Anchor (M1):</b> ${a.id} ${statePillHtml(a.swarm_state)} (${a.org}) | GRAVY: ${a.gravy}<br>` +
-                               `<b>Scissor (M2):</b> ${s.id} ${statePillHtml(s.swarm_state)} (${s.org}) | MW: ${s.mw} kDa, pI: ${s.pi}<br>` +
+                        return `<b>Anchor (M1):</b> ${a.id} ${statePillHtml(a.swarm_state, a.leased_by_node)} (${a.org}) | GRAVY: ${a.gravy}<br>` +
+                               `<b>Scissor (M2):</b> ${s.id} ${statePillHtml(s.swarm_state, s.leased_by_node)} (${s.org}) | MW: ${s.mw} kDa, pI: ${s.pi}<br>` +
                                `<span style="color:#34d399">Pareto Score: <b>${Number(vArr[2]).toFixed(4)}</b></span>` +
                                scoutNote;
                     }
@@ -3757,16 +3768,18 @@ def api_swarm():
                         lc.orphan_id,
                         lc.bait_id,
                         lc.family_name,
-                        lc.status,
+                        CASE WHEN lc.status = 'Exploring' OR snl.node_id IS NOT NULL THEN 'Exploring' ELSE lc.status END AS eff_status,
                         ROUND(lc.vector_distance::numeric, 4)::float8 AS vdist,
                         COALESCE(NULLIF(split_part(split_part(p.name, 'OS=', 2), ' OX=', 1), ''), 'Extremophile sp.') AS org_name,
                         ROUND((molecular_weight(p.sequence) / 1000.0)::numeric, 1)::float8 AS mw_kda,
                         ROUND(isoelectric_point(p.sequence)::numeric, 2)::float8 AS pi_val,
                         ROUND(gravy_score(p.sequence)::numeric, 3)::float8 AS gravy_val,
-                        ROUND(sequence_entropy(p.sequence)::numeric, 3)::float8 AS ent_val
+                        ROUND(sequence_entropy(p.sequence)::numeric, 3)::float8 AS ent_val,
+                        snl.node_id AS leased_by_node
                     FROM live_cand lc
                     JOIN proteins p ON p.uniprot_id = lc.orphan_id
-                    ORDER BY lc.orphan_id, (lc.status = 'Exploring') DESC, lc.vector_distance ASC;
+                    LEFT JOIN swarm_node_leases snl ON snl.orphan_id = lc.orphan_id
+                    ORDER BY lc.orphan_id, (lc.status = 'Exploring' OR snl.node_id IS NOT NULL) DESC, lc.vector_distance ASC;
                     """,
                     (
                         f"Pipeline Scout ({pid} · %",
@@ -3782,6 +3795,21 @@ def api_swarm():
                 scout_compiled_pipeline_frontier_nodes(conn, pid, max_seeds=8)
                 live_rows = _fetch_live_frontier_for_pid()
 
+            fleet_state = get_research_fleet_state(conn)
+            active_fleet_nodes = [
+                {
+                    "node_id": nd["node_id"],
+                    "workers": nd["current_workers"],
+                    "aspect": nd["role_aspect"],
+                    "pinned": pid in (nd.get("assigned_pipelines") or []),
+                }
+                for nd in fleet_state.get("nodes", [])
+                if nd.get("is_online")
+                and nd.get("desired_state") != "paused"
+                and nd.get("role_aspect") in ("all_aspects", "pipeline_scout")
+                and (not nd.get("assigned_pipelines") or pid in nd.get("assigned_pipelines", []))
+            ]
+
             existing_a_ids = {a["id"] for a in anchors}
             existing_s_ids = {s["id"] for s in scissors}
             live_rows.sort(key=lambda r: (0 if r[3] == "Exploring" else 1, r[4]))
@@ -3791,7 +3819,7 @@ def api_swarm():
             pend_total = sum(1 for r in live_rows if r[3] == "Pending")
             expl_total = sum(1 for r in live_rows if r[3] == "Exploring")
 
-            for uid_f, bait_f, fam_f, st_f, vdist_f, org_f, mw_f, pi_f, gravy_f, ent_f in live_rows:
+            for uid_f, bait_f, fam_f, st_f, vdist_f, org_f, mw_f, pi_f, gravy_f, ent_f, leased_nd in live_rows:
                 sw_state = "exploring" if st_f == "Exploring" else "pending"
                 wants_anchor = ("M1_Anchor" in fam_f) or ("Missing M1" in fam_f)
                 wants_scissor = ("M2_Scissor" in fam_f) or ("Missing M2" in fam_f)
@@ -3811,6 +3839,7 @@ def api_swarm():
                             "swarm_state": sw_state,
                             "bait_hub": bait_f,
                             "vec_dist": float(vdist_f),
+                            "leased_by_node": leased_nd,
                         }
                     )
                 elif wants_scissor and uid_f not in existing_s_ids and len(frontier_scissors) < 4:
@@ -3826,6 +3855,7 @@ def api_swarm():
                             "swarm_state": sw_state,
                             "bait_hub": bait_f,
                             "vec_dist": float(vdist_f),
+                            "leased_by_node": leased_nd,
                         }
                     )
 
@@ -3849,6 +3879,9 @@ def api_swarm():
                 "frontier_anchor_count": len(frontier_anchors),
                 "frontier_scissor_count": len(frontier_scissors),
                 "hidden_pipelines": hidden_pipelines,
+                "active_fleet_nodes": active_fleet_nodes,
+                "cluster_online_nodes": int(fleet_state.get("online_nodes", 0)),
+                "cluster_total_workers": int(fleet_state.get("total_cluster_workers", 0)),
             }
 
             regime_cls_key = PIPELINE_TO_REGIME_CLASS.get(pid, "interfacial_hydrophobic_polymer")
