@@ -652,12 +652,46 @@ def discover_disordered_dual_slim_tethers(cur, limit: int = 8) -> list[dict]:
     return results[:limit]
 
 
-def run_hypothesis_evolution_cycle():
+def run_hypothesis_evolution_cycle(
+    focus_pipelines: list[str] | None = None,
+    focus_aspect: str = "all_aspects",
+    compact_mode: bool = False,
+):
     t0 = time.perf_counter()
-    console.print("[bold magenta]🤖 pg_bio × bio-pipelines Autonomous Annotation & Hypothesis Agent[/]")
-    console.print("=" * 98)
+    explicit_focus = [p.strip() for p in (focus_pipelines or []) if p and p.strip()]
 
     with psycopg.connect(DB_URL) as conn:
+        if not explicit_focus:
+            try:
+                try:
+                    from base.swarm_policy import get_swarm_policy_state
+                except ImportError:
+                    from swarm_policy import get_swarm_policy_state
+                pol = get_swarm_policy_state(conn, include_frontier_counts=False)
+                if pol.get("solo_pipeline_id"):
+                    explicit_focus = [pol["solo_pipeline_id"]]
+                elif pol.get("fallback_effective_pct", 10) == 0:
+                    unpaused = [
+                        p["pipeline_id"]
+                        for p in pol.get("pipelines", [])
+                        if not p.get("is_paused") and not p.get("is_hidden") and int(p.get("weight") or 0) > 0
+                    ]
+                    if 0 < len(unpaused) < len(pol.get("pipelines", [])):
+                        explicit_focus = unpaused
+            except Exception:
+                pass
+
+        focus_set = set(explicit_focus)
+        if not compact_mode:
+            scope_Parts = []
+            if focus_aspect and focus_aspect != "all_aspects":
+                scope_Parts.append(f"Aspect={focus_aspect}")
+            if focus_set:
+                scope_Parts.append(f"Pipelines={','.join(explicit_focus)}")
+            scope_suffix = f" ({' · '.join(scope_Parts)})" if scope_Parts else ""
+            console.print(f"[bold magenta]🤖 pg_bio × bio-pipelines Autonomous Hypothesis Agent{scope_suffix}[/]")
+            console.print("=" * 98)
+
         with conn.cursor() as cur:
             # Ensure schema tables exist without truncating live runs if already populated
             cur.execute("SELECT to_regclass('public.bio_hypothesis_ledger');")
@@ -1075,23 +1109,18 @@ def run_hypothesis_evolution_cycle():
             # M3 Intermediate GiST + 48h RK4 Inhibition-Relief >= +25%, M4 Allosteric/CRISPR/MS-MS Beacon),
             # checks Organism Regime Compatibility, and auto-compiles 4/4 puzzles into bio_domain_atlas!
             # -----------------------------------------------------------------
-            puzzle_rows = evaluate_and_advance_open_puzzles(cur)
+            want_kaist = (
+                focus_aspect in ("all_aspects", "pipeline_scout")
+                and (not focus_set or "kaist-colorectal-cancer-reversion" in focus_set)
+            )
+            want_puzzles = focus_aspect in ("all_aspects", "pipeline_scout")
+            want_composites = focus_aspect == "all_aspects"
+            want_gist_table = focus_aspect in ("all_aspects", "pocket_3d_specialist")
+            want_duf_table = (focus_aspect == "all_aspects") and (not focus_set)
 
-            # -----------------------------------------------------------------
-            # STAGE 6: Daisy-Chained Composite Super-Pipelines & M5/M6/M7 Post-Processing Engine
-            # Evaluates 2-stage composite pipeline chains (`Pipeline A Product -> Pipeline B Feedstock`)
-            # and their post-processing infrastructure modules (`M5_Exporter`, `M6_Cofactor_Bus`, `M7_Chassis_Armor`)
-            # with in-database PAINS alerts, 8/8 GiST handoff containment, regime handoff delta, and coupled 96h RK4!
-            # -----------------------------------------------------------------
-            composite_rows = evaluate_composite_super_pipelines(cur)
-
-            # -----------------------------------------------------------------
-            # STAGE 7: Layer 22 Bit-Sliced 64-Way BENEIN Boolean Attractor & KAIST Cancer Reversion Engine
-            # Evaluates all C(6, 1..3) = 41 multi-target knockdowns on the 10-gene KAIST Colorectal GRN
-            # (`bio_benein_reversion_scan` over 192-byte zero-TOAST PGBN container) and links the winning
-            # `MYB + HDAC2 + FOXA2` trio to Layer 20 EnzRef deacetylation flux and Layer 19B MYB LxxLL pSLiM motifs!
-            # -----------------------------------------------------------------
-            benein_rows = evaluate_kaist_benein_cancer_reversion(cur)
+            puzzle_rows = evaluate_and_advance_open_puzzles(cur) if want_puzzles else []
+            composite_rows = evaluate_composite_super_pipelines(cur) if want_composites else []
+            benein_rows = evaluate_kaist_benein_cancer_reversion(cur) if want_kaist else []
 
             cur.execute("SELECT COALESCE(MAX(id), 0) FROM orphan_discoveries;")
             new_max_edge_id = cur.fetchone()[0]
@@ -1114,168 +1143,210 @@ def run_hypothesis_evolution_cycle():
             )
             conn.commit()
 
-            # Render Rich Summary Tables
-            ann_table = Table(
-                title=f"1. Evolving Dark-Proteome (DUF) Annotations (`bio_annotation_evolution` · {tot_ann} Tracked Orphans)",
-                box=box.SIMPLE_HEAVY,
-            )
-            ann_table.add_column("Orphan ID", style="bold cyan")
-            ann_table.add_column("Organism", style="white")
-            ann_table.add_column("Original Annotation", style="dim")
-            ann_table.add_column("Evolved Functional Annotation", style="bold green")
-            ann_table.add_column("Homolog", style="yellow")
-            ann_table.add_column("TM / RMSD", justify="right", style="cyan")
-            ann_table.add_column("Pocket IoU", justify="right", style="magenta")
-            ann_table.add_column("Gated Synergy", justify="right", style="bold yellow")
+            if not compact_mode:
+                if want_duf_table:
+                    ann_table = Table(
+                        title=f"Evolving Dark-Proteome (DUF) Annotations (`bio_annotation_evolution` · {tot_ann} Tracked Orphans)",
+                        box=box.SIMPLE_HEAVY,
+                    )
+                    ann_table.add_column("Orphan ID", style="bold cyan")
+                    ann_table.add_column("Organism", style="white")
+                    ann_table.add_column("Original Annotation", style="dim")
+                    ann_table.add_column("Evolved Functional Annotation", style="bold green")
+                    ann_table.add_column("Homolog", style="yellow")
+                    ann_table.add_column("TM / RMSD", justify="right", style="cyan")
+                    ann_table.add_column("Pocket IoU", justify="right", style="magenta")
+                    ann_table.add_column("Gated Synergy", justify="right", style="bold yellow")
 
-            cur.execute(
-                """
-                SELECT uniprot_id, organism_name, original_annotation, evolved_annotation,
-                       best_partner_uniprot, tm_score, core_rmsd, rf_range_iou, gated_synergy_score, evolution_version
-                FROM bio_annotation_evolution
-                ORDER BY (status = 'Promoted_To_Atlas') DESC, (rf_range_iou IS NOT NULL) DESC, gated_synergy_score DESC
-                LIMIT 12;
-                """
-            )
-            for r in cur.fetchall():
-                tm_str = f"{r[5]:.3f} ({r[6]:.2f}Å)" if (r[5] is not None and r[6] is not None) else "Pending 3D"
-                iou_str = f"{r[7]*100:.1f}%" if r[7] is not None else "—"
-                ann_table.add_row(
-                    f"{r[0]} (v{r[9]})",
-                    r[1][:26],
-                    r[2][:28],
-                    r[3][:48],
-                    r[4],
-                    tm_str,
-                    iou_str,
-                    f"{r[8]*100:.1f}%",
-                )
-            console.print(ann_table)
+                    cur.execute(
+                        """
+                        SELECT uniprot_id, organism_name, original_annotation, evolved_annotation,
+                               best_partner_uniprot, tm_score, core_rmsd, rf_range_iou, gated_synergy_score, evolution_version
+                        FROM bio_annotation_evolution
+                        ORDER BY (status = 'Promoted_To_Atlas') DESC, (rf_range_iou IS NOT NULL) DESC, gated_synergy_score DESC
+                        LIMIT 12;
+                        """
+                    )
+                    for r in cur.fetchall():
+                        tm_str = f"{r[5]:.3f} ({r[6]:.2f}Å)" if (r[5] is not None and r[6] is not None) else "Pending 3D"
+                        iou_str = f"{r[7]*100:.1f}%" if r[7] is not None else "—"
+                        ann_table.add_row(
+                            f"{r[0]} (v{r[9]})",
+                            r[1][:26],
+                            r[2][:28],
+                            r[3][:48],
+                            r[4],
+                            tm_str,
+                            iou_str,
+                            f"{r[8]*100:.1f}%",
+                        )
+                    console.print(ann_table)
 
-            hyp_table = Table(
-                title=f"2. Validated Bio-Pipeline Hypotheses & New Scenarios (`bio_hypothesis_ledger` · {tot_hyp} Active)",
-                box=box.SIMPLE_HEAVY,
-            )
-            hyp_table.add_column("Code", style="bold cyan")
-            hyp_table.add_column("Target Pipeline", style="yellow")
-            hyp_table.add_column("Role", style="white")
-            hyp_table.add_column("Candidate × Ref", style="green")
-            hyp_table.add_column("Fold Gate", justify="right", style="cyan")
-            hyp_table.add_column("RF IoU", justify="right", style="magenta")
-            hyp_table.add_column("48h RK4 Yield (Δ)", justify="right", style="bold green")
-            hyp_table.add_column("Status", style="bold yellow")
+                if focus_aspect in ("all_aspects", "pipeline_scout"):
+                    if focus_set:
+                        cur.execute(
+                            """
+                            SELECT hypothesis_code, target_pipeline, module_role, candidate_uniprot, reference_homolog,
+                                   fold_gate_tm, core_rmsd_a, rf_pocket_iou, predicted_48h_yield_pct, yield_delta_pct, status
+                            FROM bio_hypothesis_ledger
+                            WHERE target_pipeline = ANY(%s)
+                            ORDER BY hypothesis_code ASC;
+                            """,
+                            (list(focus_set),),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            SELECT hypothesis_code, target_pipeline, module_role, candidate_uniprot, reference_homolog,
+                                   fold_gate_tm, core_rmsd_a, rf_pocket_iou, predicted_48h_yield_pct, yield_delta_pct, status
+                            FROM bio_hypothesis_ledger
+                            ORDER BY hypothesis_code ASC;
+                            """
+                        )
+                    hyp_rows = cur.fetchall()
+                    if hyp_rows:
+                        hyp_table = Table(
+                            title=f"Validated Bio-Pipeline Hypotheses (`bio_hypothesis_ledger` · {len(hyp_rows)} in Focus)",
+                            box=box.SIMPLE_HEAVY,
+                        )
+                        hyp_table.add_column("Code", style="bold cyan")
+                        hyp_table.add_column("Target Pipeline", style="yellow")
+                        hyp_table.add_column("Role", style="white")
+                        hyp_table.add_column("Candidate × Ref", style="green")
+                        hyp_table.add_column("Fold Gate", justify="right", style="cyan")
+                        hyp_table.add_column("RF IoU", justify="right", style="magenta")
+                        hyp_table.add_column("48h RK4 Yield (Δ)", justify="right", style="bold green")
+                        hyp_table.add_column("Status", style="bold yellow")
+                        for r in hyp_rows:
+                            hyp_table.add_row(
+                                r[0],
+                                r[1],
+                                r[2],
+                                f"{r[3]} × {r[4]}",
+                                f"TM {r[5]:.3f} ({r[6]:.2f}Å)",
+                                f"{r[7]*100:.1f}%",
+                                f"{r[8]:.1f}% (+{r[9]:.1f}%)",
+                                r[10],
+                            )
+                        console.print(hyp_table)
 
-            cur.execute(
-                """
-                SELECT hypothesis_code, target_pipeline, module_role, candidate_uniprot, reference_homolog,
-                       fold_gate_tm, core_rmsd_a, rf_pocket_iou, predicted_48h_yield_pct, yield_delta_pct, status
-                FROM bio_hypothesis_ledger
-                ORDER BY hypothesis_code ASC;
-                """
-            )
-            for r in cur.fetchall():
-                hyp_table.add_row(
-                    r[0],
-                    r[1],
-                    r[2],
-                    f"{r[3]} × {r[4]}",
-                    f"TM {r[5]:.3f} ({r[6]:.2f}Å)",
-                    f"{r[7]*100:.1f}%",
-                    f"{r[8]:.1f}% (+{r[9]:.1f}%)",
-                    r[10],
-                )
-            console.print(hyp_table)
+                if want_gist_table:
+                    filtered_gist = [
+                        (pid, cnt, max_p)
+                        for pid, cnt, max_p in gist_summary
+                        if not focus_set or pid in focus_set
+                    ]
+                    if filtered_gist:
+                        gist_table = Table(
+                            title="Live 8-Column RangeFinder GiST Reverse Target Fishing (`swarm_pocket_ranges @> bio_substrates`)",
+                            box=box.SIMPLE_HEAVY,
+                        )
+                        gist_table.add_column("Pipeline ID", style="cyan")
+                        gist_table.add_column("Matching 3D Pockets (≥7/8 Props)", justify="right", style="bold green")
+                        gist_table.add_column("Max GiST Props Matched", justify="right", style="yellow")
+                        for pid, cnt, max_p in filtered_gist:
+                            gist_table.add_row(pid, f"{cnt:,} pockets", f"{max_p}/8")
+                        console.print(gist_table)
 
-            gist_table = Table(
-                title="3. Live 8-Column RangeFinder GiST Reverse Target Fishing (`swarm_pocket_ranges @> bio_substrates`)",
-                box=box.SIMPLE_HEAVY,
-            )
-            gist_table.add_column("Pipeline ID", style="cyan")
-            gist_table.add_column("Matching 3D Pockets (≥7/8 Props)", justify="right", style="bold green")
-            gist_table.add_column("Max GiST Props Matched", justify="right", style="yellow")
-            for pid, cnt, max_p in gist_summary:
-                gist_table.add_row(pid, f"{cnt:,} pockets", f"{max_p}/8")
-            console.print(gist_table)
+                if want_puzzles:
+                    open_puzzles = [
+                        pr for pr in puzzle_rows
+                        if pr["slots_filled"] < pr["slots_total"]
+                        and (not focus_set or pr["puzzle_id"] in focus_set)
+                    ]
+                    if open_puzzles:
+                        puz_table = Table(
+                            title=f"Any-Order Open Bioprocess Puzzle Board ({len(open_puzzles)} in Focus)",
+                            box=box.SIMPLE_HEAVY,
+                        )
+                        puz_table.add_column("Open Puzzle ID", style="bold cyan")
+                        puz_table.add_column("Organism Regime Envelope", style="white")
+                        puz_table.add_column("Slots", justify="center", style="bold yellow")
+                        puz_table.add_column("Any-Order Gates (M1·M2·M3·M4)", justify="center", style="green")
+                        puz_table.add_column("48h RK4 Yield (Δ)", justify="right", style="bold green")
+                        puz_table.add_column("Missing Phases (Out-of-Order) / Next Auto-Compile Trigger", style="magenta")
+                        for pr in open_puzzles:
+                            gates_str = (
+                                f"{'🟢' if pr['g1'] else '⏳'}M1 "
+                                f"{'🟢' if pr['g2'] else '⏳'}M2 "
+                                f"{'🟢' if pr['g3'] else '⏳'}M3 "
+                                f"{'🟢' if pr['g4'] else '⏳'}M4"
+                            )
+                            puz_table.add_row(
+                                pr["puzzle_id"],
+                                pr["regime_envelope"][:34],
+                                f"{pr['slots_filled']}/{pr['slots_total']}",
+                                gates_str,
+                                f"{pr['rk4_48h_yield_pct']:.1f}% (+{pr['rk4_yield_delta_pct']:.1f}%)",
+                                pr["status_summary"],
+                            )
+                        console.print(puz_table)
 
-            open_puzzles = [pr for pr in puzzle_rows if pr["slots_filled"] < pr["slots_total"]]
-            puz_table = Table(
-                title=f"4. Any-Order Open Bioprocess Puzzle Board ({len(open_puzzles)} Active 3/4 & 2/4 Combinatorial Puzzles · 4/4 Graduated to Main Screen)",
-                box=box.SIMPLE_HEAVY,
-            )
-            puz_table.add_column("Open Puzzle ID", style="bold cyan")
-            puz_table.add_column("Organism Regime Envelope", style="white")
-            puz_table.add_column("Slots", justify="center", style="bold yellow")
-            puz_table.add_column("Any-Order Gates (M1·M2·M3·M4)", justify="center", style="green")
-            puz_table.add_column("48h RK4 Yield (Δ)", justify="right", style="bold green")
-            puz_table.add_column("Missing Phases (Out-of-Order) / Next Auto-Compile Trigger", style="magenta")
-            for pr in open_puzzles:
-                gates_str = (
-                    f"{'🟢' if pr['g1'] else '⏳'}M1 "
-                    f"{'🟢' if pr['g2'] else '⏳'}M2 "
-                    f"{'🟢' if pr['g3'] else '⏳'}M3 "
-                    f"{'🟢' if pr['g4'] else '⏳'}M4"
-                )
-                puz_table.add_row(
-                    pr["puzzle_id"],
-                    pr["regime_envelope"][:34],
-                    f"{pr['slots_filled']}/{pr['slots_total']}",
-                    gates_str,
-                    f"{pr['rk4_48h_yield_pct']:.1f}% (+{pr['rk4_yield_delta_pct']:.1f}%)",
-                    pr["status_summary"],
-                )
-            console.print(puz_table)
+                if want_composites:
+                    filtered_comp = [
+                        cr for cr in composite_rows
+                        if not focus_set
+                        or cr["upstream_pipeline"] in focus_set
+                        or cr["downstream_pipeline"] in focus_set
+                        or cr["composite_id"] in focus_set
+                    ]
+                    if filtered_comp:
+                        comp_table = Table(
+                            title=f"Daisy-Chained Composite Super-Pipelines ({len(filtered_comp)} in Focus)",
+                            box=box.SIMPLE_HEAVY,
+                        )
+                        comp_table.add_column("Composite Super-Pipeline ID", style="bold cyan")
+                        comp_table.add_column("Upstream (A) → Downstream (B)", style="yellow")
+                        comp_table.add_column("Handoff Molecule & GiST", style="white")
+                        comp_table.add_column("Post-Processing (M5 · M6 · M7)", justify="center", style="green")
+                        comp_table.add_column("Coupled 96h RK4", justify="right", style="bold green")
+                        comp_table.add_column("Regime Handoff & Status", style="magenta")
+                        for cr in filtered_comp:
+                            comp_table.add_row(
+                                cr["composite_id"],
+                                f"{cr['upstream_pipeline']} → {cr['downstream_pipeline']}",
+                                f"{cr['handoff_molecule_label'][:26]} ({cr['handoff_gist_props']}/8 · PAINS-Free)",
+                                f"🟢M5:{cr['m5_exporter_uid']} 🟢M6:{cr['m6_cofactor_uid']} 🟢M7:{cr['m7_chassis_uid']}",
+                                f"{cr['coupled_96h_yield_pct']:.1f}% (+{cr['coupled_yield_delta_pct']:.1f}%)",
+                                f"{cr['handoff_mode']} · {cr['status']}",
+                            )
+                        console.print(comp_table)
 
-            comp_table = Table(
-                title=f"5. Daisy-Chained Composite Super-Pipelines & Post-Processing (M5 Exporter · M6 Cofactor Bus · M7 Chassis Armor · {len(composite_rows)} Chains)",
-                box=box.SIMPLE_HEAVY,
-            )
-            comp_table.add_column("Composite Super-Pipeline ID", style="bold cyan")
-            comp_table.add_column("Upstream (A) → Downstream (B)", style="yellow")
-            comp_table.add_column("Handoff Molecule & GiST", style="white")
-            comp_table.add_column("Post-Processing (M5 · M6 · M7)", justify="center", style="green")
-            comp_table.add_column("Coupled 96h RK4", justify="right", style="bold green")
-            comp_table.add_column("Regime Handoff & Status", style="magenta")
-            for cr in composite_rows:
-                comp_table.add_row(
-                    cr["composite_id"],
-                    f"{cr['upstream_pipeline']} → {cr['downstream_pipeline']}",
-                    f"{cr['handoff_molecule_label'][:26]} ({cr['handoff_gist_props']}/8 · PAINS-Free)",
-                    f"🟢M5:{cr['m5_exporter_uid']} 🟢M6:{cr['m6_cofactor_uid']} 🟢M7:{cr['m7_chassis_uid']}",
-                    f"{cr['coupled_96h_yield_pct']:.1f}% (+{cr['coupled_yield_delta_pct']:.1f}%)",
-                    f"{cr['handoff_mode']} · {cr['status']}",
-                )
-            console.print(comp_table)
-
-            benein_table = Table(
-                title=f"6. Layer 22 Bit-Sliced 64-Way BENEIN Boolean Attractor & KAIST Colorectal Reversion Scan (`bio_benein_reversion_runs` · Top {len(benein_rows)} Combos)",
-                box=box.SIMPLE_HEAVY,
-            )
-            benein_table.add_column("Rank", justify="right", style="bold cyan")
-            benein_table.add_column("k", justify="center", style="yellow")
-            benein_table.add_column("Knockdown Combination", style="bold green")
-            benein_table.add_column("Normal Basin %", justify="right", style="cyan")
-            benein_table.add_column("Reversion Score", justify="right", style="magenta")
-            benein_table.add_column("Subset Synergy", justify="right", style="bold yellow")
-            benein_table.add_column("3D / pSLiM / EnzRef Coupling", style="white")
-            benein_table.add_column("Verdict", style="bold green")
-            for br in benein_rows[:6]:
-                benein_table.add_row(
-                    f"#{br['combo_rank']}",
-                    str(br["combo_size"]),
-                    br["knockdown_genes"],
-                    f"{br['normal_basin_pct']:.1f}%",
-                    f"{br['reversion_score']:.4f}",
-                    f"+{br['synergy_over_subsets']:.4f}",
-                    f"HDAC2 EnzRef +{br['hdac2_enzref_flux']:.4f} · MYB {br['myb_kix_slim_motif']}",
-                    br["reversion_verdict"],
-                )
-            console.print(benein_table)
+                if want_kaist and benein_rows:
+                    benein_table = Table(
+                        title=f"Layer 22 Bit-Sliced 64-Way BENEIN Boolean Attractor & KAIST Colorectal Reversion Scan (Top {min(6, len(benein_rows))} Combos)",
+                        box=box.SIMPLE_HEAVY,
+                    )
+                    benein_table.add_column("Rank", justify="right", style="bold cyan")
+                    benein_table.add_column("k", justify="center", style="yellow")
+                    benein_table.add_column("Knockdown Combination", style="bold green")
+                    benein_table.add_column("Normal Basin %", justify="right", style="cyan")
+                    benein_table.add_column("Reversion Score", justify="right", style="magenta")
+                    benein_table.add_column("Subset Synergy", justify="right", style="bold yellow")
+                    benein_table.add_column("3D / pSLiM / EnzRef Coupling", style="white")
+                    benein_table.add_column("Verdict", style="bold green")
+                    for br in benein_rows[:6]:
+                        benein_table.add_row(
+                            f"#{br['combo_rank']}",
+                            str(br["combo_size"]),
+                            br["knockdown_genes"],
+                            f"{br['normal_basin_pct']:.1f}%",
+                            f"{br['reversion_score']:.4f}",
+                            f"+{br['synergy_over_subsets']:.4f}",
+                            f"HDAC2 EnzRef +{br['hdac2_enzref_flux']:.4f} · MYB {br['myb_kix_slim_motif']}",
+                            br["reversion_verdict"],
+                        )
+                    console.print(benein_table)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    console.print(
-        f"[bold green]✅ Completed Autonomous Hypothesis & Annotation Evolution Cycle in {elapsed_ms:.1f} ms "
-        f"(Scanned up to Edge #{new_max_edge_id:,})![/]"
-    )
+    if compact_mode:
+        lbl = ",".join(explicit_focus) if explicit_focus else focus_aspect
+        print(f"[Hypothesis Sync · {lbl}] Updated focused ledger in {elapsed_ms:.1f} ms.")
+    else:
+        console.print(
+            f"[bold green]✅ Completed Hypothesis Cycle in {elapsed_ms:.1f} ms "
+            f"(Edge #{new_max_edge_id:,})[/]"
+        )
 
 
 # Soda-Lake M3: the pocket IoU the slot's own sql_gate asks for, and the text
@@ -2839,4 +2910,21 @@ def split_desc(raw_name: str) -> str:
 
 
 if __name__ == "__main__":
-    run_hypothesis_evolution_cycle()
+    import sys as _sys
+
+    _cli_pipes: list[str] | None = None
+    _cli_aspect = "all_aspects"
+    _cli_compact = False
+    for _arg in _sys.argv[1:]:
+        if _arg.startswith("--pipelines="):
+            _raw = _arg.split("=", 1)[1].strip()
+            _cli_pipes = [p.strip() for p in _raw.split(",") if p.strip()] if _raw else []
+        elif _arg.startswith("--aspect="):
+            _cli_aspect = _arg.split("=", 1)[1].strip() or "all_aspects"
+        elif _arg in ("--compact", "-q", "--quiet"):
+            _cli_compact = True
+    run_hypothesis_evolution_cycle(
+        focus_pipelines=_cli_pipes,
+        focus_aspect=_cli_aspect,
+        compact_mode=_cli_compact,
+    )
