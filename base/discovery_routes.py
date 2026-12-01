@@ -5209,6 +5209,45 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             border-color: #fde047 !important;
             box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.45), 0 12px 28px rgba(0, 0, 0, 0.65) !important;
         }
+        /* Visual-only single-line truncation per modern-web-guidance `single-line-overflow` */
+        .single-line-ellipsis {
+            display: inline-block;
+            vertical-align: bottom;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-inline-size: 0;
+            max-inline-size: 220px;
+        }
+        .pg-story-banner {
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.96) 0%, rgba(12, 19, 36, 0.96) 100%);
+            border: 1px solid rgba(56, 189, 248, 0.42);
+            border-left: 4px solid #38bdf8;
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 10px;
+            font-size: 0.75rem;
+            color: #e2e8f0;
+            line-height: 1.48;
+        }
+        .pg-story-steps {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            margin-top: 8px;
+        }
+        @media (max-width: 980px) {
+            .pg-story-steps {
+                grid-template-columns: 1fr;
+            }
+        }
+        .pg-story-step {
+            background: rgba(2, 6, 23, 0.72);
+            border: 1px solid #1e293b;
+            border-radius: 6px;
+            padding: 7px 9px;
+            font-size: 0.72rem;
+        }
         /* Swarm Policy & Resource Allocator Controls (modern-web-guidance: switch, slider, responsive-table) */
         input[type="checkbox"][switch] {
             accent-color: #38bdf8;
@@ -5681,6 +5720,9 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 <!-- Pipeline Subgraph Focus Bar -->
                 <div id="pg-focus-bar" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:8px;padding:6px 8px;background:#091020;border:1px solid #1e293b;border-radius:7px;"></div>
 
+                <!-- Plain-English Chemical & Biological Logic Banner (appears when focusing any Composite or Open Puzzle) -->
+                <div id="pg-story-banner" class="pg-story-banner" style="display:none;"></div>
+
                 <div style="display:grid;grid-template-columns:1fr 350px;gap:12px;align-items:stretch;">
                     <div id="chart-puzzle-routing-graph" style="width:100%;height:560px;background:radial-gradient(circle at 50% 50%, #0b1528 0%, #050912 100%);border-radius:8px;border:1px solid #1e293b;"></div>
                     <aside id="puzzle-graph-inspector" style="background:#0b1324;border:1px solid #1e293b;border-radius:8px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;font-size:0.75rem;">
@@ -5955,6 +5997,143 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             window.location.href = '/?pipeline=' + encodeURIComponent(pipelineId);
         }
 
+        const PIPELINE_READABLE_NAMES = {
+            'habanero-spicy-fuel': 'C20 GGPP Synthase (P80042)',
+            'smorf-hla-immunopeptidomics': 'smORF → HLA-I Vaccine',
+            'mediterranean-brine-archaeol-nanoliposome': 'H. mediterranei Archaeol (2/4)',
+            'cyanide-mine-tailings': 'Alkaline Cyanide → NH₄⁺ Detox',
+            'soda-lake-thiooxidans-saccharopine-bioplastic': 'Saccharopine → Bio-Nylon-6',
+            'soda-lake-acetyl-chitin-upcycling': 'Shrimp Chitin → Glucosamine',
+            'desalination-brine-upcycling': 'Whey Brine → UDP-Galf',
+            'pfas-short-chain-c4-mineralization': 'C4 PFAS Defluorination',
+            'ptfe-to-bioceramic': 'PhoX Fluorapatite Bioceramic'
+        };
+
+        const COMPOSITE_VACCINE_META = {
+            whyTitle: '💡 Why Combine These? Cold-Chain-Free, Self-Adjuvanting Cancer Peptide Vaccine',
+            whyBody: 'Naked 9-mer tumor peptides degrade in minutes, while standard ester-lipid LNPs require −80°C freezers. Extremophile archaeal ether lipids (Archaeosomes) survive room temperature and pH 2–11 while naturally routing peptides into dendritic-cell MHC-I (HLA-I) CD8⁺ T-cell cross-presentation. Stage A borrows ONLY the recombinant P80042 GGPPS enzyme inside a clean bioreactor (zero chili capsaicin or jet fuel) to supply high-flux 20-carbon GGPP lipid tails.',
+            stepA: ['1. Stage A · C20 Lipid Precursor', 'Recombinant P80042 GGPPS pumps abundant 20-carbon GGPP isoprenoid tails at 32°C (eliminates the archaeol lipid-tail bottleneck).'],
+            stepBridge: ['2. M5·M6·M7 · Archaeosome Shell', 'A0ACM8RP87 (CDP-Archaeol Synthase) + A0A7J9SG79 (0.67 Å GGR Reductase) couple & saturate two C20 ether tails into pH 2–11 vesicles; A0ACN4YL36 integrates the cassette.'],
+            stepB: ['3. Stage B · HLA-I Vaccine Cargo', 'Encapsulates fragile 9-mer dark-proteome smORF neoantigen peptides (YLLPAIVHI) for cold-chain-free CD8⁺ T-cell activation at 37°C.'],
+            stageANode: '⚡ Stage A: C20 GGPP Supply\\n(P80042 Synthase · 32°C)',
+            stageBNode: '⚡ Stage B: smORF → HLA-I Vaccine\\n(9-mer Peptide Cargo · 37°C)',
+            m5Label: '⭐ M5 A0ACM8RP87\\nCDP-Archaeol Vesicle Synthase',
+            m6Label: '▲ M6 A0A7J9SG79\\n0.67 Å GGR C=C Reductase',
+            m7Label: '⭐ M7 A0ACN4YL36\\nPhage Integrase Landing Pad',
+            edgeAtoM5: 'Supplies C20 GGPP Lipid Tails',
+            edgeM6: 'Saturates C=C Ether Chains (95.6% IoU)',
+            edgeM7: 'Chromosomal Cassette Lock',
+            edgeM5toB: 'Encapsulates 9-mer Peptide in pH 2–11 Archaeosome'
+        };
+
+        const COMPOSITE_STORY_META = {
+            'comp-c20-ggpp-to-archaeosome-smorf-vaccine': COMPOSITE_VACCINE_META,
+            'comp-habanero-terpene-to-archaeosome-smorf-vaccine': COMPOSITE_VACCINE_META,
+            'comp-c4-pfas-leachate-to-fluorapatite-bioceramic': {
+                whyTitle: '💡 Why Combine These? Permanent Mineral Lock for Cleaved PFAS Fluoride',
+                whyBody: 'Breaking C–F bonds in short-chain C4 PFAS (PFBA/PFBS) leaves toxic dissolved fluoride (F⁻) in groundwater. Coupling defluorination to a crcB fluoride riboswitch + PhoX alkaline phosphatase immediately precipitates cleaved F⁻ with Ca²⁺ and PO₄³⁻ into inert, non-leaching fluorapatite bioceramic (Ca₅(PO₄)₃F — tooth enamel mineral).',
+                stepA: ['1. Stage A · C4 PFAS Cleavage', 'Defluorinates recalcitrant short-chain PFBA/PFBS leachate at 45°C, liberating free F⁻ ions and organic acid intermediates.'],
+                stepBridge: ['2. M5·M6·M7 · Fluoride Mineralizer Bus', 'A0A6B9FC67 (MFS Transporter) exports F⁻ while A0ABU2FXN4 (PhoX Phosphatase) supplies PO₄³⁻; A0A521EQL2 (ArdC) shields the conjugative plasmid.'],
+                stepB: ['3. Stage B · Fluorapatite Lock', 'Mineralizes liberated F⁻ into insoluble Ca₅(PO₄)₃F bioceramic crystals at 37°C, pH 7.4 with zero secondary toxic waste.'],
+                stageANode: '⚡ Stage A: C4 PFAS Leachate\\n(C–F Bond Cleavage · 45°C)',
+                stageBNode: '⚡ Stage B: Fluorapatite Bioceramic\\n(Ca₅(PO₄)₃F Mineral Lock · 37°C)',
+                m5Label: '▲ M5 A0A6B9FC67\\nMFS Fluoride/Acid Exporter',
+                m6Label: '▲ M6 A0ABU2FXN4\\nPhoX Alkaline Phosphatase (PO₄³⁻)',
+                m7Label: '▲ M7 A0A521EQL2\\nArdC Antirestriction Shield',
+                edgeAtoM5: 'Liberated Fluoride [F⁻] Pool',
+                edgeM6: 'Supplies PO₄³⁻ for Ca₅(PO₄)₃F',
+                edgeM7: 'Protects Defluorination Plasmid',
+                edgeM5toB: 'Precipitates Inert Fluorapatite Mineral'
+            },
+            'comp-cyanide-tailings-to-bionylon-monomer': {
+                whyTitle: '💡 Why Combine These? Toxic Gold-Mine Cyanide → Bio-Nylon-6 Monomer in One Vessel',
+                whyBody: 'Alkaline gold-mine tailings contain lethal cyanide (CN⁻, pH 9.8). Instead of oxidizing CN⁻ into waste nitrate/air emissions, haloalkaliphilic MBL-rhodanese hydrolyzes CN⁻ into ammonia (NH₄⁺), which feeds directly into chiral saccharopine / L-lysine Bio-Nylon-6 monomer synthesis inside the same pH 9.6–9.8 soda-lake brine.',
+                stepA: ['1. Stage A · Cyanide Hydrolysis', 'Haloalkaliphilic MBL-rhodanese detoxifies CN⁻ tailings at pH 9.8 into fixed NH₄⁺ / α-keto-amine nitrogen.'],
+                stepBridge: ['2. M5·M6·M7 · Alkaline Redox & Efflux', 'A0A4U5J8Q2 (AI-2E Exporter) secretes monomer without cell lysis; A0A1N7D179 ([2Fe-2S] Ferredoxin) recycles electrons; L0I886 locks plasmid transfer.'],
+                stepB: ['3. Stage B · Bio-Nylon-6 Monomer', 'Incorporates fixed nitrogen into chiral α-aminoadipate / L-lysine bioplastic precursors at 44°C, pH 9.6.'],
+                stageANode: '⚡ Stage A: Cyanide Tailings Detox\\n(CN⁻ → Fixed NH₄⁺ · pH 9.8)',
+                stageBNode: '⚡ Stage B: Bio-Nylon-6 Monomer\\n(Saccharopine / L-Lysine · pH 9.6)',
+                m5Label: '▲ M5 A0A4U5J8Q2\\nAI-2E Monomer Efflux Exporter',
+                m6Label: '▲ M6 A0A1N7D179\\n0.54 Å [2Fe-2S] Ferredoxin Bus',
+                m7Label: '▲ M7 L0I886\\nTraB Consortium Plasmid Lock',
+                edgeAtoM5: 'CN⁻-Derived NH₄⁺ & α-Keto-Amine',
+                edgeM6: '[2Fe-2S] Reductase Electron Bus',
+                edgeM7: 'Horizontal Consortium Stability',
+                edgeM5toB: 'Exports Chiral Bio-Nylon Monomer'
+            },
+            'comp-sodalake-chitin-to-galactofuranosyl-prebiotic': {
+                whyTitle: '💡 Why Combine These? Co-Upcycling Shellfish Chitin & Salted Whey at Zero Thermal Shift',
+                whyBody: 'Shellfish chitin waste and high-salt dairy/desalination brines both thrive in haloalkaliphilic bioreactors at 45°C (ΔT = 0°C). Coupling deacetylated glucosamine from shrimp shells with rare UDP-galactofuranose from whey lactose self-assembles high-value prebiotic and antiviral glycan micro-granules in a single vessel.',
+                stepA: ['1. Stage A · Chitin Deacetylation', 'Soda-lake chitinase + DUF5816 GNAT convert crystalline shrimp-shell chitin into soluble glucosamine at 45°C, pH 9.8.'],
+                stepBridge: ['2. M5·M6·M7 · Nucleotide-Sugar & Granule Bus', 'L0AF11 (Phasin Coat) self-assembles glycan granules; A0A3R7DZ70 (YchF NTPase) recharges UDP-sugars; L9VS02 shields host DNA.'],
+                stepB: ['3. Stage B · Antiviral Glycan Sink', 'Couples glucosamine with GalE/Glf UDP-galactofuranose at 45°C, pH 9.5 into rare prebiotic glycan polymers.'],
+                stageANode: '⚡ Stage A: Shrimp Chitin Upcycling\\n(Glucosamine Donor · 45°C)',
+                stageBNode: '⚡ Stage B: Galactofuranosyl Glycan\\n(UDP-Galf Coupling · 45°C)',
+                m5Label: '▲ M5 L0AF11\\nPhasin Glycan Granule Coat',
+                m6Label: '▲ M6 A0A3R7DZ70\\nYchF NTPase UDP-Sugar Bus',
+                m7Label: '▲ M7 L9VS02\\nSAM DNA Methyltransferase Shield',
+                edgeAtoM5: 'Deacetylated Glucosamine Pool',
+                edgeM6: 'Recharges UDP-Sugar Donor Pool',
+                edgeM7: 'Host Restriction Methylation Shield',
+                edgeM5toB: 'Assembles Galactofuranosyl Glycan Granules'
+            }
+        };
+
+        function readablePipeLabel(slug) {
+            if (!slug) return '';
+            if (PIPELINE_READABLE_NAMES[slug]) return PIPELINE_READABLE_NAMES[slug];
+            return String(slug).replace(/^comp-/, '').replace(/^auto-/, '').replace(/-organic-machine$/, '');
+        }
+
+        function renderStoryBanner(openPzs, chains) {
+            const banner = document.getElementById('pg-story-banner');
+            if (!banner) return;
+            if (!ACTIVE_GRAPH_FOCUS_PIPELINE) {
+                banner.style.display = 'none';
+                banner.innerHTML = '';
+                return;
+            }
+            const comp = (chains || []).find(c => c.composite_id === ACTIVE_GRAPH_FOCUS_PIPELINE);
+            if (comp) {
+                const meta = COMPOSITE_STORY_META[comp.composite_id];
+                banner.style.display = 'block';
+                banner.style.borderLeftColor = '#c084fc';
+                if (meta) {
+                    banner.innerHTML = `
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                            <b style="color:#fde047;font-size:0.82rem;">${meta.whyTitle}</b>
+                            <span style="font-size:0.69rem;color:#34d399;font-family:ui-monospace,monospace;font-weight:700;">🧪 ${comp.handoff_gist_props}/8 GiST (${fmtNum(comp.handoff_matching_pockets)} pockets) · ⚡ 96h RK4: ${comp.coupled_96h_yield_pct.toFixed(1)}% (+${comp.coupled_yield_delta_pct.toFixed(0)}%)</span>
+                        </div>
+                        <div style="color:#e2e8f0;">${meta.whyBody}</div>
+                        <div class="pg-story-steps">
+                            <div class="pg-story-step" style="border-left:3px solid #10b981;"><b style="color:#34d399;display:block;margin-bottom:2px;">${meta.stepA[0]}</b><span style="color:#cbd5e1;">${meta.stepA[1]}</span></div>
+                            <div class="pg-story-step" style="border-left:3px solid #fbbf24;"><b style="color:#fde047;display:block;margin-bottom:2px;">${meta.stepBridge[0]}</b><span style="color:#cbd5e1;">${meta.stepBridge[1]}</span></div>
+                            <div class="pg-story-step" style="border-left:3px solid #38bdf8;"><b style="color:#7dd3fc;display:block;margin-bottom:2px;">${meta.stepB[0]}</b><span style="color:#cbd5e1;">${meta.stepB[1]}</span></div>
+                        </div>
+                    `;
+                } else {
+                    banner.innerHTML = `<b style="color:#e9d5ff;">🔗 ${comp.title}</b><div style="margin-top:3px;color:#cbd5e1;">Handoff: <b>${comp.handoff_molecule_label}</b> (${comp.handoff_mode}) · ${comp.regime_delta_summary}</div>`;
+                }
+                return;
+            }
+            const pz = (openPzs || []).find(p => p.puzzle_id === ACTIVE_GRAPH_FOCUS_PIPELINE);
+            if (pz) {
+                const lockedList = (pz.slots || []).filter(s => s.locked).map(s => `🟢 M${s.phase} ${s.uid}`).join(' · ');
+                const openList = (pz.slots || []).filter(s => !s.locked).map(s => `⏳ M${s.phase} (${s.role.replace(/^M\\d_/, '')})`).join(' · ');
+                banner.style.display = 'block';
+                banner.style.borderLeftColor = '#34d399';
+                banner.innerHTML = `
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">
+                        <b style="color:#34d399;font-size:0.81rem;">🧩 Open Bioprocess Puzzle: ${pz.title}</b>
+                        <span style="font-size:0.69rem;color:#38bdf8;font-family:ui-monospace,monospace;font-weight:700;">${pz.slots_filled}/4 Phases Locked · ${pz.regime_envelope}</span>
+                    </div>
+                    <div style="color:#cbd5e1;font-size:0.73rem;"><b>In Place:</b> ${lockedList || '—'} &nbsp;|&nbsp; <b style="color:#fbbf24;">Swarm Currently Hunting:</b> ${openList || 'None'} — ${pz.target_organism_rule}</div>
+                `;
+                return;
+            }
+            banner.style.display = 'none';
+        }
+
         function renderGraphInspectorForNode(d) {
             const insp = document.getElementById('pg-insp-content');
             if (!insp || !d) return;
@@ -5962,7 +6141,8 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             const pipeLinksHtml = pipes.map(pid => {
                 const isComp = pid.startsWith('comp-');
                 const isOpenPz = (LAST_OPEN_PUZZLES || []).some(p => p.puzzle_id === pid);
-                const focusBtn = `<button type="button" class="kpi-pill-link" style="cursor:pointer;border-color:#38bdf8;color:#38bdf8;" onclick="focusPipelineInGraph('${pid}', false)" title="Isolate and focus ${pid} in the static routing graph">🎯 Focus ${pid.replace(/^auto-/, '').replace(/-organic-machine$/, '').slice(0, 18)}</button>`;
+                const cleanPid = pid.replace(/^auto-/, '').replace(/-organic-machine$/, '');
+                const focusBtn = `<button type="button" class="kpi-pill-link" style="cursor:pointer;border-color:#38bdf8;color:#38bdf8;max-inline-size:215px;" onclick="focusPipelineInGraph('${pid}', false)" title="Isolate and focus ${pid} in the static routing graph"><span class="single-line-ellipsis" style="max-inline-size:190px;">🎯 Focus ${cleanPid}</span></button>`;
                 const jumpBtn = (isOpenPz || isComp)
                     ? `<button type="button" class="kpi-pill-link" style="cursor:pointer;border-color:#10b981;color:#34d399;" onclick="scrollToOrOpenPipeline('${pid}')" title="Scroll down and highlight the ${pid} card">📜 Go to Card &darr;</button>`
                     : `<a class="kpi-pill-link" style="border-color:#10b981;color:#34d399;" href="/?pipeline=${encodeURIComponent(pid)}" title="Open ${pid} on the main 48h RK4 Digital Twin screen">🚀 Open Pipeline &rarr;</a>`;
@@ -5974,7 +6154,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                        <a class="tel-btn" style="padding:4px 9px;font-size:0.71rem;border-color:#f59e0b;color:#fbbf24;" href="/cards?hub=${encodeURIComponent(d.uid)}">🃏 Open ${d.uid} Card</a>
                        <a class="tel-btn" style="padding:4px 9px;font-size:0.71rem;border-color:#fb7185;color:#fb7185;" href="/tpp?hub=${encodeURIComponent(d.uid)}">🌡️ TPP Lab</a>
                    </div>`
-                : '';
+                : (d.compositeActionsHtml || '');
 
             const resetFocusBtn = ACTIVE_GRAPH_FOCUS_PIPELINE
                 ? `<div style="margin-top:8px;"><button type="button" class="tel-btn" style="width:100%;padding:4px 9px;font-size:0.71rem;border-color:#94a3b8;color:#e2e8f0;" onclick="focusPipelineInGraph('', false)">🌐 Back to All Swimlanes Overview</button></div>`
@@ -5982,7 +6162,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
 
             insp.innerHTML = `
                 <div style="color:#38bdf8;font-weight:800;font-size:0.84rem;margin-bottom:4px;">${d.detailTitle || d.name}</div>
-                <div style="color:#e2e8f0;font-size:0.74rem;margin-bottom:6px;line-height:1.4;">${d.detailSub || ''}</div>
+                <div style="color:#e2e8f0;font-size:0.74rem;margin-bottom:6px;line-height:1.42;">${d.detailSub || ''}</div>
                 <div style="color:#94a3b8;font-size:0.71rem;background:#060b16;padding:6px 8px;border-radius:6px;border:1px solid #1e293b;font-family:ui-monospace,monospace;line-height:1.4;">${d.detailRule || ''}</div>
                 <div style="color:#34d399;font-size:0.71rem;margin-top:7px;"><b>Connected Pipelines (${pipes.length}) — Click to Focus or Open:</b></div>
                 ${pipeLinksHtml}
@@ -5993,6 +6173,13 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
 
         function renderPuzzleRoutingGraph(openPzs, chains, forceRedraw) {
             if (!chPuzzleGraph) return;
+            // Support legacy bookmark/alias seamlessly
+            if (ACTIVE_GRAPH_FOCUS_PIPELINE === 'comp-habanero-terpene-to-archaeosome-smorf-vaccine' &&
+                !(chains || []).some(c => c.composite_id === ACTIVE_GRAPH_FOCUS_PIPELINE) &&
+                (chains || []).some(c => c.composite_id === 'comp-c20-ggpp-to-archaeosome-smorf-vaccine')) {
+                ACTIVE_GRAPH_FOCUS_PIPELINE = 'comp-c20-ggpp-to-archaeosome-smorf-vaccine';
+            }
+
             const sig = JSON.stringify({
                 p: (openPzs || []).map(x => [x.puzzle_id, x.slots_filled]),
                 c: (chains || []).map(x => x.composite_id),
@@ -6023,6 +6210,8 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 focusBar.innerHTML = fbHtml;
             }
 
+            renderStoryBanner(openPzs, chains);
+
             const modeBadge = document.getElementById('pg-mode-badge');
             if (modeBadge) {
                 modeBadge.textContent = ACTIVE_GRAPH_FOCUS_PIPELINE
@@ -6032,6 +6221,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
 
             const nodesMap = new Map();
             const links = [];
+            const graphicHeaders = [];
 
             function addNode(id, obj) {
                 if (!nodesMap.has(id)) {
@@ -6058,7 +6248,6 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 'Open_Slot': '#f59e0b'
             };
 
-            // Pre-count how many pipelines each UID participates in across all open puzzles + composite chains
             const uidPipeSet = {};
             function trackUidPipe(uid, pid) {
                 if (!uid || !pid) return;
@@ -6078,247 +6267,467 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 trackUidPipe(cr.m5_exporter_uid, cr.downstream_pipeline);
             });
 
-            // Determine which pipelines are in view (either all, or the focused pipeline + any pipeline sharing a keystone UID/handoff with it)
-            let activePzs = openPzs || [];
-            let activeChains = chains || [];
-            if (ACTIVE_GRAPH_FOCUS_PIPELINE) {
-                const focusUids = new Set();
-                const focusPipes = new Set([ACTIVE_GRAPH_FOCUS_PIPELINE]);
-                (openPzs || []).forEach(pz => {
-                    if (pz.puzzle_id === ACTIVE_GRAPH_FOCUS_PIPELINE) {
-                        (pz.slots || []).forEach(sl => { if (sl.locked && sl.uid) focusUids.add(sl.uid); });
-                    }
-                });
-                (chains || []).forEach(cr => {
-                    if (cr.composite_id === ACTIVE_GRAPH_FOCUS_PIPELINE || cr.upstream_pipeline === ACTIVE_GRAPH_FOCUS_PIPELINE || cr.downstream_pipeline === ACTIVE_GRAPH_FOCUS_PIPELINE) {
-                        focusPipes.add(cr.composite_id);
-                        focusPipes.add(cr.upstream_pipeline);
-                        focusPipes.add(cr.downstream_pipeline);
-                        [cr.m5_exporter_uid, cr.m6_cofactor_uid, cr.m7_chassis_uid].forEach(u => { if (u) focusUids.add(u); });
-                    }
-                });
-                // Also include any neighbor pipeline that shares a Keystone UID with the focused pipeline
-                (openPzs || []).forEach(pz => {
-                    if ((pz.slots || []).some(sl => sl.locked && sl.uid && focusUids.has(sl.uid))) {
-                        focusPipes.add(pz.puzzle_id);
-                    }
-                });
-                (chains || []).forEach(cr => {
-                    if ([cr.m5_exporter_uid, cr.m6_cofactor_uid, cr.m7_chassis_uid].some(u => focusUids.has(u))) {
-                        focusPipes.add(cr.composite_id);
-                    }
-                });
-                activePzs = (openPzs || []).filter(pz => focusPipes.has(pz.puzzle_id));
-                activeChains = (chains || []).filter(cr => focusPipes.has(cr.composite_id));
-            }
+            const focusedComp = (chains || []).find(cr => cr.composite_id === ACTIVE_GRAPH_FOCUS_PIPELINE) || null;
 
-            // Deterministic Swimlane Coordinates (Canvas coordinate space: X in [40..1000], Y in [35..525])
-            // Left Swimlanes: Open Puzzles (X = 75 for Hub, X = 195, 295, 395, 495 for M1..M4)
-            // Center Vertical Spine (X = 615): Shared Multi-Pipeline Keystone Proteins (degree >= 2)
-            // Right Swimlanes (X = 740..960): Composite 7-Phase Super-Pipelines
-            const pzCount = Math.max(1, activePzs.length);
-            const pzStepY = pzCount === 1 ? 0 : Math.min(85, Math.floor(475 / Math.max(1, pzCount - 1)));
-            const pzStartY = pzCount === 1 ? 260 : Math.max(36, Math.floor(280 - ((pzCount - 1) * pzStepY) / 2));
+            if (focusedComp) {
+                // =========================================================================
+                // DEDICATED FOCUSED COMPOSITE VIEW: Strict Left -> Right Reaction Cascade
+                // Top/Center Band (Y = 105..325): Stage A (X=150) -> M5/M6/M7 (X=500) -> Stage B (X=855)
+                // Bottom Band (Y = 475): Any Open Puzzle sharing solved enzymes (clearly separated from chemical flow!)
+                // =========================================================================
+                const meta = COMPOSITE_STORY_META[focusedComp.composite_id] || null;
+                const upNodeId = `PZ:${focusedComp.upstream_pipeline}`;
+                const downNodeId = `PZ:${focusedComp.downstream_pipeline}`;
+                const m5Id = `UID:${focusedComp.m5_exporter_uid}`;
+                const m6Id = `UID:${focusedComp.m6_cofactor_uid}`;
+                const m7Id = `UID:${focusedComp.m7_chassis_uid}`;
 
-            activePzs.forEach((pz, rowIdx) => {
-                const isPrimaryFocus = ACTIVE_GRAPH_FOCUS_PIPELINE === pz.puzzle_id;
-                const rowY = pzStartY + rowIdx * pzStepY;
-                const pzHubId = `PZ:${pz.puzzle_id}`;
-                const shortPz = pz.puzzle_id.replace(/^auto-/, '').replace(/-organic-machine$/, '');
-                addNode(pzHubId, {
-                    name: `${pz.slots_filled === 3 ? '⏳' : '🧩'} ${shortPz.slice(0, 18)}`,
-                    x: 70,
-                    y: rowY,
-                    category: 'Metabolite',
-                    symbol: 'diamond',
-                    symbolSize: isPrimaryFocus ? 28 : 20,
-                    pipeline: pz.puzzle_id,
-                    detailTitle: `${pz.puzzle_id} (${pz.slots_filled}/4 Locked)`,
-                    detailSub: `${pz.regime_envelope} · 48h RK4: ${pz.rk4_48h_yield_pct.toFixed(1)}% (+${pz.rk4_yield_delta_pct.toFixed(1)}%)`,
-                    detailRule: pz.target_organism_rule,
-                    label: { position: 'right', distance: 6, color: isPrimaryFocus ? '#fde047' : '#38bdf8', fontWeight: 800, fontSize: isPrimaryFocus ? 11.5 : 9.8 },
-                    itemStyle: { color: isPrimaryFocus ? '#fde047' : '#38bdf8', borderColor: '#f8fafc', borderWidth: isPrimaryFocus ? 2.5 : 1.5 }
-                });
-
-                let prevNodeId = pzHubId;
-                const sortedSlots = (pz.slots || []).slice().sort((a, b) => Number(a.phase) - Number(b.phase));
-                sortedSlots.forEach(sl => {
-                    const ph = Number(sl.phase || 1);
-                    const slotX = 140 + ph * 92; // M1=232, M2=324, M3=416, M4=508
-                    const isLocked = Boolean(sl.locked && sl.uid);
-                    const isKeystone = isLocked && uidPipeSet[sl.uid] && uidPipeSet[sl.uid].size >= 2;
-                    const nodeId = isLocked ? `UID:${sl.uid}` : `OPEN:${pz.puzzle_id}:M${ph}`;
-
-                    if (isLocked) {
-                        addNode(nodeId, {
-                            name: isKeystone ? `⭐ ${sl.uid}` : `${sl.uid} (M${ph})`,
-                            x: isKeystone ? 615 : slotX,
-                            y: rowY,
-                            uid: sl.uid,
-                            role: sl.role,
-                            phase: ph,
-                            locked: true,
-                            isKeystone: isKeystone,
-                            org: sl.org,
-                            pipeline: pz.puzzle_id,
-                            symbol: 'circle',
-                            symbolSize: isKeystone ? 25 : (isPrimaryFocus ? 21 : 17),
-                            detailTitle: `${isKeystone ? '⭐ Keystone Hub' : '🟢 Locked Module'} ${sl.uid} · Phase ${ph} (${sl.role})`,
-                            detailSub: `${sl.org || ''} · ${sl.metric || ''}`,
-                            detailRule: `SQL Gate: ${sl.sql_gate || ''}`,
-                            label: { position: 'top', distance: 4, color: isKeystone ? '#fde047' : '#e2e8f0', fontSize: isKeystone ? 10.5 : 9.2 },
-                            itemStyle: { color: roleColor[sl.role] || '#34d399', borderColor: isKeystone ? '#fde047' : '#f8fafc', borderWidth: isKeystone ? 2.8 : 1.4 }
-                        });
-                    } else {
-                        addNode(nodeId, {
-                            name: `⏳ M${ph} Open`,
-                            x: slotX,
-                            y: rowY,
-                            uid: null,
-                            role: sl.role,
-                            phase: ph,
-                            locked: false,
-                            org: sl.org,
-                            pipeline: pz.puzzle_id,
-                            symbol: 'rect',
-                            symbolSize: [24, 15],
-                            detailTitle: `⏳ Out-of-Order Open Slot: Phase ${ph} (${sl.role})`,
-                            detailSub: `${pz.puzzle_id} · ${sl.org || 'Awaiting candidate'}`,
-                            detailRule: `Required Condition: ${sl.cond || ''} | SQL Gate: ${sl.sql_gate || ''}`,
-                            label: { position: 'top', distance: 3, color: '#fbbf24', fontSize: 8.8 },
-                            itemStyle: { color: 'rgba(245,158,11,0.20)', borderColor: '#f59e0b', borderWidth: 1.8, borderType: 'dashed' }
-                        });
-                    }
-
-                    links.push({
-                        source: prevNodeId,
-                        target: nodeId,
-                        value: isLocked ? `M${ph} (${sl.role})` : `⏳ Missing M${ph}`,
-                        lineStyle: {
-                            color: isLocked ? (roleColor[sl.role] || '#34d399') : '#f59e0b',
-                            width: isPrimaryFocus ? 2.6 : 1.8,
-                            type: isLocked ? 'solid' : 'dashed',
-                            curveness: isKeystone ? 0.12 : 0.0
-                        }
-                    });
-                    prevNodeId = nodeId;
-                });
-            });
-
-            // 2. Right Swimlanes: Composite Super-Pipelines (X = 735 Upstream -> X = 845 M5/M6/M7 -> X = 955 Downstream)
-            const compCount = Math.max(1, activeChains.length);
-            const compStepY = compCount === 1 ? 0 : Math.min(125, Math.floor(430 / Math.max(1, compCount - 1)));
-            const compStartY = compCount === 1 ? 260 : Math.max(65, Math.floor(280 - ((compCount - 1) * compStepY) / 2));
-
-            activeChains.forEach((cr, cIdx) => {
-                const isCompFocus = ACTIVE_GRAPH_FOCUS_PIPELINE === cr.composite_id;
-                const cy = compStartY + cIdx * compStepY;
-                const upNodeId = `PZ:${cr.upstream_pipeline}`;
-                const downNodeId = `PZ:${cr.downstream_pipeline}`;
+                graphicHeaders.push(
+                    { type: 'text', left: '6%', top: 14, style: { text: '1. STAGE A · UPSTREAM PRECURSOR', fill: '#34d399', font: '800 11px ui-monospace, monospace' } },
+                    { type: 'text', left: '36%', top: 14, style: { text: '2. M5·M6·M7 BRIDGE & ASSEMBLY', fill: '#fde047', font: '800 11px ui-monospace, monospace' } },
+                    { type: 'text', right: '5%', top: 14, style: { text: '3. STAGE B · TARGET PAYLOAD', fill: '#38bdf8', font: '800 11px ui-monospace, monospace' } }
+                );
 
                 addNode(upNodeId, {
-                    name: `⚡ ${cr.upstream_pipeline.slice(0, 15)}`,
-                    x: 735,
-                    y: cy - 12,
+                    name: meta ? meta.stageANode : `⚡ Stage A: ${readablePipeLabel(focusedComp.upstream_pipeline)}`,
+                    x: 150,
+                    y: 205,
                     category: 'Metabolite',
                     symbol: 'diamond',
-                    symbolSize: isCompFocus ? 26 : 21,
-                    pipeline: cr.upstream_pipeline,
-                    detailTitle: `Compiled Upstream Pipeline: ${cr.upstream_pipeline}`,
-                    detailSub: `Feeds ${cr.handoff_molecule_label} into ${cr.downstream_pipeline}`,
-                    detailRule: cr.regime_delta_summary,
-                    label: { position: 'top', distance: 4, color: '#34d399', fontSize: 9.5 },
-                    itemStyle: { color: '#10b981', borderColor: '#a7f3d0', borderWidth: 2 }
-                });
-                addNode(downNodeId, {
-                    name: `⚡ ${cr.downstream_pipeline.slice(0, 15)}`,
-                    x: 955,
-                    y: cy - 12,
-                    category: 'Metabolite',
-                    symbol: 'diamond',
-                    symbolSize: isCompFocus ? 26 : 21,
-                    pipeline: cr.downstream_pipeline,
-                    detailTitle: `Downstream Pipeline: ${cr.downstream_pipeline}`,
-                    detailSub: `Receives ${cr.handoff_molecule_label} (${cr.handoff_matching_pockets} GiST pockets)`,
-                    detailRule: cr.regime_delta_summary,
-                    label: { position: 'top', distance: 4, color: '#38bdf8', fontSize: 9.5 },
-                    itemStyle: { color: '#38bdf8', borderColor: '#bae6fd', borderWidth: 2 }
+                    symbolSize: 30,
+                    pipeline: focusedComp.upstream_pipeline,
+                    pipelines: [focusedComp.composite_id, focusedComp.upstream_pipeline],
+                    detailTitle: `Stage A Upstream Supply: ${readablePipeLabel(focusedComp.upstream_pipeline)} (${focusedComp.upstream_pipeline})`,
+                    detailSub: meta ? meta.stepA[1] : `Feeds ${focusedComp.handoff_molecule_label} into ${focusedComp.downstream_pipeline}`,
+                    detailRule: focusedComp.regime_delta_summary,
+                    label: { position: 'bottom', distance: 8, color: '#6ee7b7', fontWeight: 800, fontSize: 10.5, lineHeight: 14 },
+                    itemStyle: { color: '#10b981', borderColor: '#a7f3d0', borderWidth: 2.5 }
                 });
 
-                const m5Id = `UID:${cr.m5_exporter_uid}`;
-                const m6Id = `UID:${cr.m6_cofactor_uid}`;
-                const m7Id = `UID:${cr.m7_chassis_uid}`;
+                addNode(downNodeId, {
+                    name: meta ? meta.stageBNode : `⚡ Stage B: ${readablePipeLabel(focusedComp.downstream_pipeline)}`,
+                    x: 855,
+                    y: 205,
+                    category: 'Metabolite',
+                    symbol: 'diamond',
+                    symbolSize: 30,
+                    pipeline: focusedComp.downstream_pipeline,
+                    pipelines: [focusedComp.composite_id, focusedComp.downstream_pipeline],
+                    detailTitle: `Stage B Target Product: ${readablePipeLabel(focusedComp.downstream_pipeline)} (${focusedComp.downstream_pipeline})`,
+                    detailSub: meta ? meta.stepB[1] : `Receives ${focusedComp.handoff_molecule_label} (${focusedComp.handoff_matching_pockets} GiST pockets)`,
+                    detailRule: focusedComp.regime_delta_summary,
+                    label: { position: 'bottom', distance: 8, color: '#7dd3fc', fontWeight: 800, fontSize: 10.5, lineHeight: 14 },
+                    itemStyle: { color: '#38bdf8', borderColor: '#bae6fd', borderWidth: 2.5 }
+                });
+
                 [
-                    [m5Id, cr.m5_exporter_uid, 'M5_Exporter', cr.m5_exporter_org, cr.m5_exporter_role, 845, cy - 22],
-                    [m6Id, cr.m6_cofactor_uid, 'M6_Cofactor', cr.m6_cofactor_org, cr.m6_cofactor_role, 845, cy + 8],
-                    [m7Id, cr.m7_chassis_uid, 'M7_Armor', cr.m7_chassis_org, cr.m7_chassis_role, 845, cy + 36]
-                ].forEach(([nid, uid, rKey, org, desc, nx, ny]) => {
-                    const isKs = uidPipeSet[uid] && uidPipeSet[uid].size >= 2;
+                    [m5Id, focusedComp.m5_exporter_uid, 'M5_Exporter', focusedComp.m5_exporter_org, focusedComp.m5_exporter_role, meta ? meta.m5Label : null, 500, 128],
+                    [m6Id, focusedComp.m6_cofactor_uid, 'M6_Cofactor', focusedComp.m6_cofactor_org, focusedComp.m6_cofactor_role, meta ? meta.m6Label : null, 548, 232],
+                    [m7Id, focusedComp.m7_chassis_uid, 'M7_Armor', focusedComp.m7_chassis_org, focusedComp.m7_chassis_role, meta ? meta.m7Label : null, 452, 334]
+                ].forEach(([nid, uid, rKey, org, desc, customLbl, nx, ny]) => {
+                    const isKs = Boolean(uidPipeSet[uid] && uidPipeSet[uid].size >= 2);
                     addNode(nid, {
-                        name: `${isKs ? '⭐ ' : ''}${uid} (${rKey.split('_')[0]})`,
-                        x: isKs ? 615 : nx,
+                        name: customLbl || `${isKs ? '⭐ ' : '▲ '}${rKey.split('_')[0]} ${uid}\\n(${org})`,
+                        x: nx,
                         y: ny,
                         uid: uid,
                         role: rKey,
                         locked: true,
                         isKeystone: isKs,
                         org: org,
-                        pipeline: cr.composite_id,
-                        symbol: 'triangle',
-                        symbolSize: isKs ? 24 : 19,
-                        detailTitle: `🔗 ${uid} · ${rKey} (${org})`,
+                        pipeline: focusedComp.composite_id,
+                        symbol: isKs ? 'circle' : 'triangle',
+                        symbolSize: isKs ? 26 : 22,
+                        detailTitle: `${isKs ? '⭐ Shared Keystone · ' : '🔗 '}${uid} · ${rKey} (${org})`,
                         detailSub: desc,
-                        detailRule: `Composite Chain: ${cr.title} (${cr.handoff_mode})`,
-                        label: { position: 'top', distance: 3, color: isKs ? '#fde047' : '#cbd5e1', fontSize: 9.0 },
-                        itemStyle: { color: roleColor[rKey] || '#fbbf24', borderColor: isKs ? '#fde047' : '#ffffff', borderWidth: isKs ? 2.5 : 1.4 }
+                        detailRule: `Composite Chain: ${focusedComp.title}`,
+                        label: { position: 'top', distance: 5, color: isKs ? '#fde047' : '#f1f5f9', fontWeight: 800, fontSize: 10.0, lineHeight: 13 },
+                        itemStyle: { color: roleColor[rKey] || '#fbbf24', borderColor: isKs ? '#fde047' : '#ffffff', borderWidth: isKs ? 2.8 : 1.6 }
                     });
+                });
+
+                const makeEdgeLbl = (txt, col) => ({
+                    show: true,
+                    formatter: txt,
+                    color: col,
+                    fontSize: 9.5,
+                    fontWeight: 700,
+                    backgroundColor: 'rgba(6, 11, 22, 0.88)',
+                    padding: [2, 5],
+                    borderRadius: 4
                 });
 
                 links.push({
                     source: upNodeId,
                     target: m5Id,
-                    value: cr.handoff_molecule_label,
-                    lineStyle: { color: '#fbbf24', width: 2.2, type: 'solid', curveness: 0.08 }
+                    value: meta ? meta.edgeAtoM5 : focusedComp.handoff_molecule_label,
+                    label: makeEdgeLbl(meta ? meta.edgeAtoM5 : focusedComp.handoff_molecule_label, '#fde047'),
+                    lineStyle: { color: '#fbbf24', width: 2.8, type: 'solid', curveness: -0.08 }
                 });
                 links.push({
                     source: m5Id,
                     target: downNodeId,
-                    value: `${cr.handoff_gist_props}/8 GiST Handoff`,
-                    lineStyle: { color: '#10b981', width: 2.2, type: 'solid', curveness: 0.08 }
+                    value: meta ? meta.edgeM5toB : `${focusedComp.handoff_gist_props}/8 GiST Handoff`,
+                    label: makeEdgeLbl(meta ? meta.edgeM5toB : `${focusedComp.handoff_gist_props}/8 GiST Handoff`, '#6ee7b7'),
+                    lineStyle: { color: '#10b981', width: 2.8, type: 'solid', curveness: -0.08 }
                 });
                 links.push({
                     source: m6Id,
                     target: downNodeId,
-                    value: 'M6 Cofactor Recycle Bus',
-                    lineStyle: { color: '#f59e0b', width: 1.7, type: 'dotted', curveness: 0.12 }
+                    value: meta ? meta.edgeM6 : 'M6 Cofactor / Reductase Bus',
+                    label: makeEdgeLbl(meta ? meta.edgeM6 : 'M6 Cofactor Bus', '#fdba74'),
+                    lineStyle: { color: '#f59e0b', width: 2.0, type: 'dotted', curveness: 0.04 }
                 });
                 links.push({
                     source: m7Id,
                     target: m5Id,
-                    value: 'M7 Consortium Chassis Shield',
-                    lineStyle: { color: '#c084fc', width: 1.6, type: 'solid', curveness: 0.08 }
+                    value: meta ? meta.edgeM7 : 'M7 Chassis Stability',
+                    label: makeEdgeLbl(meta ? meta.edgeM7 : 'M7 Chassis Lock', '#e9d5ff'),
+                    lineStyle: { color: '#c084fc', width: 1.9, type: 'solid', curveness: 0.22 }
                 });
-            });
 
-            // 3. Evenly distribute all Shared Keystone Hubs along the Center Keystone Spine (X = 615) so they never overlap
+                // Show any Open Puzzle sharing solved enzymes in a separated bottom reference band (never looking like an upstream feedstock!)
+                const compUids = new Set([focusedComp.m5_exporter_uid, focusedComp.m6_cofactor_uid, focusedComp.m7_chassis_uid].filter(Boolean));
+                const sharedOpenPzs = (openPzs || []).filter(pz => (pz.slots || []).some(sl => sl.locked && sl.uid && compUids.has(sl.uid)));
+                if (sharedOpenPzs.length > 0) {
+                    graphicHeaders.push(
+                        { type: 'line', left: '5%', right: '5%', top: 404, shape: { x1: 0, y1: 0, x2: 820, y2: 0 }, style: { stroke: '#1e293b', lineDash: [4, 4], lineWidth: 1 } },
+                        { type: 'text', left: '6%', top: 414, style: { text: '🧬 SHARED ENZYME ORIGIN (SEPARATE OPEN PUZZLE — REUSES ENZYME, NOT FEEDSTOCK INPUT)', fill: '#94a3b8', font: '700 10px ui-monospace, monospace' } }
+                    );
+                    sharedOpenPzs.slice(0, 2).forEach((pz, idx) => {
+                        const by = 472 + idx * 45;
+                        const pzHubId = `PZ:${pz.puzzle_id}`;
+                        addNode(pzHubId, {
+                            name: `🧩 ${readablePipeLabel(pz.puzzle_id)}`,
+                            x: 155,
+                            y: by,
+                            category: 'Metabolite',
+                            symbol: 'diamond',
+                            symbolSize: 19,
+                            pipeline: pz.puzzle_id,
+                            detailTitle: `Shared-Enzyme Open Puzzle: ${pz.puzzle_id} (${pz.slots_filled}/4 Locked)`,
+                            detailSub: `Separate ${pz.regime_envelope} puzzle whose solved H. mediterranei enzymes are reused in ${focusedComp.composite_id} (still missing ${(pz.slots || []).filter(s => !s.locked).map(s => 'M' + s.phase).join(', ')} for standalone brine synthesis).`,
+                            detailRule: pz.target_organism_rule,
+                            label: { position: 'right', distance: 6, color: '#94a3b8', fontSize: 9.5, fontWeight: 700 },
+                            itemStyle: { color: '#475569', borderColor: '#cbd5e1', borderWidth: 1.5 }
+                        });
+                        const openSlots = (pz.slots || []).filter(s => !s.locked);
+                        openSlots.forEach((sl, sIdx) => {
+                            const openId = `OPEN:${pz.puzzle_id}:M${sl.phase}`;
+                            addNode(openId, {
+                                name: `⏳ M${sl.phase} Open`,
+                                x: 390 + sIdx * 105,
+                                y: by,
+                                uid: null,
+                                role: sl.role,
+                                phase: sl.phase,
+                                locked: false,
+                                org: sl.org,
+                                pipeline: pz.puzzle_id,
+                                symbol: 'rect',
+                                symbolSize: [22, 14],
+                                detailTitle: `⏳ Standalone Puzzle Open Slot: M${sl.phase} (${sl.role})`,
+                                detailSub: `Needed only for standalone ${pz.puzzle_id}; the composite vaccine pipeline above already has 7/7 phases solved.`,
+                                detailRule: `Required Condition: ${sl.cond || ''}`,
+                                label: { position: 'top', distance: 3, color: '#fbbf24', fontSize: 8.5 },
+                                itemStyle: { color: 'rgba(245,158,11,0.16)', borderColor: '#f59e0b', borderWidth: 1.5, borderType: 'dashed' }
+                            });
+                            links.push({
+                                source: pzHubId,
+                                target: openId,
+                                value: `Standalone puzzle missing M${sl.phase}`,
+                                lineStyle: { color: '#f59e0b', width: 1.3, type: 'dashed', opacity: 0.65 }
+                            });
+                        });
+                        (pz.slots || []).filter(s => s.locked && s.uid && compUids.has(s.uid)).forEach(sl => {
+                            if (!nodesMap.get(`UID:${sl.uid}`).pipelines.includes(pz.puzzle_id)) {
+                                nodesMap.get(`UID:${sl.uid}`).pipelines.push(pz.puzzle_id);
+                            }
+                            links.push({
+                                source: pzHubId,
+                                target: `UID:${sl.uid}`,
+                                value: `Shares solved enzyme ${sl.uid} (${sl.org})`,
+                                lineStyle: { color: '#fde047', width: 1.4, type: 'dotted', curveness: 0.14, opacity: 0.65 }
+                            });
+                        });
+                    });
+                }
+
+                // Populate Inspector with the Composite Super-Pipeline overview itself!
+                renderGraphInspectorForNode({
+                    name: focusedComp.composite_id,
+                    detailTitle: `🔗 7/7 Composite Cascade: ${readablePipeLabel(focusedComp.upstream_pipeline)} → ${readablePipeLabel(focusedComp.downstream_pipeline)}`,
+                    detailSub: meta ? meta.whyBody : `${focusedComp.title} (${focusedComp.handoff_mode})`,
+                    detailRule: `Handoff: ${focusedComp.handoff_molecule_label} | ${focusedComp.handoff_gist_props}/8 GiST (${fmtNum(focusedComp.handoff_matching_pockets)} pockets · PAINS-Free) | Coupled 96h RK4: ${focusedComp.coupled_96h_yield_pct.toFixed(1)}%`,
+                    pipelines: [focusedComp.composite_id, focusedComp.upstream_pipeline, focusedComp.downstream_pipeline].concat(sharedOpenPzs.map(p => p.puzzle_id)),
+                    compositeActionsHtml: `
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:6px;border-top:1px dashed #1e293b;">
+                            <a class="tel-btn" style="padding:4px 9px;font-size:0.71rem;border-color:#10b981;color:#34d399;" href="/?pipeline=${encodeURIComponent(focusedComp.upstream_pipeline)}">⚡ Open Stage A</a>
+                            <a class="tel-btn" style="padding:4px 9px;font-size:0.71rem;border-color:#38bdf8;color:#7dd3fc;" href="/?pipeline=${encodeURIComponent(focusedComp.downstream_pipeline)}">⚡ Open Stage B</a>
+                            <a class="tel-btn" style="padding:4px 9px;font-size:0.71rem;border-color:#f59e0b;color:#fbbf24;" href="/cards?hub=${encodeURIComponent(focusedComp.m5_exporter_uid)}&challenger=${encodeURIComponent(focusedComp.m6_cofactor_uid)}">🃏 M5×M6 Cards</a>
+                        </div>
+                    `
+                });
+            } else {
+                // =========================================================================
+                // ALL SWIMLANES OVERVIEW OR FOCUSED OPEN PUZZLE MODE (Zero Backwards Arrows)
+                // =========================================================================
+                let activePzs = openPzs || [];
+                let activeChains = chains || [];
+                if (ACTIVE_GRAPH_FOCUS_PIPELINE) {
+                    const focusUids = new Set();
+                    const focusPipes = new Set([ACTIVE_GRAPH_FOCUS_PIPELINE]);
+                    (openPzs || []).forEach(pz => {
+                        if (pz.puzzle_id === ACTIVE_GRAPH_FOCUS_PIPELINE) {
+                            (pz.slots || []).forEach(sl => { if (sl.locked && sl.uid) focusUids.add(sl.uid); });
+                        }
+                    });
+                    (chains || []).forEach(cr => {
+                        if ([cr.m5_exporter_uid, cr.m6_cofactor_uid, cr.m7_chassis_uid].some(u => focusUids.has(u))) {
+                            focusPipes.add(cr.composite_id);
+                        }
+                    });
+                    activePzs = (openPzs || []).filter(pz => focusPipes.has(pz.puzzle_id));
+                    activeChains = (chains || []).filter(cr => focusPipes.has(cr.composite_id));
+                }
+
+                graphicHeaders.push(
+                    { type: 'text', left: '5%', top: 10, style: { text: 'OPEN PUZZLES (M1 → M4)', fill: '#38bdf8', font: '800 10.5px ui-monospace, monospace' } },
+                    { type: 'text', left: '51%', top: 10, style: { text: 'SHARED KEYSTONES (⭐)', fill: '#fde047', font: '800 10.5px ui-monospace, monospace' } },
+                    { type: 'text', right: '4%', top: 10, style: { text: 'COMPOSITE CASCADES (A → M5·M6·M7 → B)', fill: '#c084fc', font: '800 10.5px ui-monospace, monospace' } }
+                );
+
+                const pzCount = Math.max(1, activePzs.length);
+                const pzStepY = pzCount === 1 ? 0 : Math.min(82, Math.floor(460 / Math.max(1, pzCount - 1)));
+                const pzStartY = pzCount === 1 ? 265 : Math.max(48, Math.floor(285 - ((pzCount - 1) * pzStepY) / 2));
+
+                activePzs.forEach((pz, rowIdx) => {
+                    const isPrimaryFocus = ACTIVE_GRAPH_FOCUS_PIPELINE === pz.puzzle_id;
+                    const rowY = pzStartY + rowIdx * pzStepY;
+                    const pzHubId = `PZ:${pz.puzzle_id}`;
+                    addNode(pzHubId, {
+                        name: `${pz.slots_filled === 3 ? '⏳' : '🧩'} ${readablePipeLabel(pz.puzzle_id)}`,
+                        x: 65,
+                        y: rowY,
+                        category: 'Metabolite',
+                        symbol: 'diamond',
+                        symbolSize: isPrimaryFocus ? 28 : 20,
+                        pipeline: pz.puzzle_id,
+                        detailTitle: `${pz.puzzle_id} (${pz.slots_filled}/4 Locked)`,
+                        detailSub: `${pz.regime_envelope} · 48h RK4: ${pz.rk4_48h_yield_pct.toFixed(1)}% (+${pz.rk4_yield_delta_pct.toFixed(1)}%)`,
+                        detailRule: pz.target_organism_rule,
+                        label: { position: 'right', distance: 6, color: isPrimaryFocus ? '#fde047' : '#38bdf8', fontWeight: 800, fontSize: isPrimaryFocus ? 11.2 : 9.6 },
+                        itemStyle: { color: isPrimaryFocus ? '#fde047' : '#38bdf8', borderColor: '#f8fafc', borderWidth: isPrimaryFocus ? 2.5 : 1.5 }
+                    });
+
+                    let prevNodeId = pzHubId;
+                    const sortedSlots = (pz.slots || []).slice().sort((a, b) => Number(a.phase) - Number(b.phase));
+                    sortedSlots.forEach(sl => {
+                        const ph = Number(sl.phase || 1);
+                        const slotX = 135 + ph * 88; // M1=223, M2=311, M3=399, M4=487
+                        const isLocked = Boolean(sl.locked && sl.uid);
+                        const isKeystone = isLocked && uidPipeSet[sl.uid] && uidPipeSet[sl.uid].size >= 2;
+                        const nodeId = isLocked ? `UID:${sl.uid}` : `OPEN:${pz.puzzle_id}:M${ph}`;
+
+                        if (isLocked) {
+                            addNode(nodeId, {
+                                name: isKeystone ? `⭐ ${sl.uid}` : `${sl.uid} (M${ph})`,
+                                x: isKeystone ? 590 : slotX,
+                                y: rowY,
+                                uid: sl.uid,
+                                role: sl.role,
+                                phase: ph,
+                                locked: true,
+                                isKeystone: isKeystone,
+                                org: sl.org,
+                                pipeline: pz.puzzle_id,
+                                symbol: 'circle',
+                                symbolSize: isKeystone ? 25 : (isPrimaryFocus ? 21 : 17),
+                                detailTitle: `${isKeystone ? '⭐ Keystone Hub' : '🟢 Locked Module'} ${sl.uid} · Phase ${ph} (${sl.role})`,
+                                detailSub: `${sl.org || ''} · ${sl.metric || ''}`,
+                                detailRule: `SQL Gate: ${sl.sql_gate || ''}`,
+                                label: { position: 'top', distance: 4, color: isKeystone ? '#fde047' : '#e2e8f0', fontSize: isKeystone ? 10.2 : 9.0 },
+                                itemStyle: { color: roleColor[sl.role] || '#34d399', borderColor: isKeystone ? '#fde047' : '#f8fafc', borderWidth: isKeystone ? 2.8 : 1.4 }
+                            });
+                        } else {
+                            addNode(nodeId, {
+                                name: `⏳ M${ph} Open`,
+                                x: slotX,
+                                y: rowY,
+                                uid: null,
+                                role: sl.role,
+                                phase: ph,
+                                locked: false,
+                                org: sl.org,
+                                pipeline: pz.puzzle_id,
+                                symbol: 'rect',
+                                symbolSize: [24, 15],
+                                detailTitle: `⏳ Out-of-Order Open Slot: Phase ${ph} (${sl.role})`,
+                                detailSub: `${pz.puzzle_id} · ${sl.org || 'Awaiting candidate'}`,
+                                detailRule: `Required Condition: ${sl.cond || ''} | SQL Gate: ${sl.sql_gate || ''}`,
+                                label: { position: 'top', distance: 3, color: '#fbbf24', fontSize: 8.8 },
+                                itemStyle: { color: 'rgba(245,158,11,0.20)', borderColor: '#f59e0b', borderWidth: 1.8, borderType: 'dashed' }
+                            });
+                        }
+
+                        links.push({
+                            source: prevNodeId,
+                            target: nodeId,
+                            value: isLocked ? `M${ph} (${sl.role})` : `⏳ Missing M${ph}`,
+                            lineStyle: {
+                                color: isLocked ? (roleColor[sl.role] || '#34d399') : '#f59e0b',
+                                width: isPrimaryFocus ? 2.6 : 1.8,
+                                type: isLocked ? 'solid' : 'dashed',
+                                curveness: isKeystone ? 0.12 : 0.0
+                            }
+                        });
+                        prevNodeId = nodeId;
+                    });
+                });
+
+                // Right Swimlanes: Composite Super-Pipelines ALWAYS flow Left -> Right (710 -> 835 -> 960)
+                const compCount = Math.max(1, activeChains.length);
+                const compStepY = compCount === 1 ? 0 : Math.min(120, Math.floor(420 / Math.max(1, compCount - 1)));
+                const compStartY = compCount === 1 ? 265 : Math.max(72, Math.floor(285 - ((compCount - 1) * compStepY) / 2));
+
+                activeChains.forEach((cr, cIdx) => {
+                    const cy = compStartY + cIdx * compStepY;
+                    const upNodeId = `PZ:${cr.upstream_pipeline}`;
+                    const downNodeId = `PZ:${cr.downstream_pipeline}`;
+
+                    addNode(upNodeId, {
+                        name: `⚡ ${readablePipeLabel(cr.upstream_pipeline)}`,
+                        x: 710,
+                        y: cy - 8,
+                        category: 'Metabolite',
+                        symbol: 'diamond',
+                        symbolSize: 21,
+                        pipeline: cr.composite_id,
+                        pipelines: [cr.composite_id, cr.upstream_pipeline],
+                        detailTitle: `Stage A Upstream Supply: ${readablePipeLabel(cr.upstream_pipeline)} (${cr.upstream_pipeline})`,
+                        detailSub: `Feeds ${cr.handoff_molecule_label} into ${cr.downstream_pipeline}`,
+                        detailRule: cr.regime_delta_summary,
+                        label: { position: 'top', distance: 4, color: '#34d399', fontSize: 9.2 },
+                        itemStyle: { color: '#10b981', borderColor: '#a7f3d0', borderWidth: 2 }
+                    });
+                    addNode(downNodeId, {
+                        name: `⚡ ${readablePipeLabel(cr.downstream_pipeline)}`,
+                        x: 960,
+                        y: cy - 8,
+                        category: 'Metabolite',
+                        symbol: 'diamond',
+                        symbolSize: 21,
+                        pipeline: cr.composite_id,
+                        pipelines: [cr.composite_id, cr.downstream_pipeline],
+                        detailTitle: `Stage B Target Product: ${readablePipeLabel(cr.downstream_pipeline)} (${cr.downstream_pipeline})`,
+                        detailSub: `Receives ${cr.handoff_molecule_label} (${cr.handoff_matching_pockets} GiST pockets)`,
+                        detailRule: cr.regime_delta_summary,
+                        label: { position: 'top', distance: 4, color: '#38bdf8', fontSize: 9.2 },
+                        itemStyle: { color: '#38bdf8', borderColor: '#bae6fd', borderWidth: 2 }
+                    });
+
+                    const bridgeNodes = {};
+                    [
+                        ['M5_Exporter', cr.m5_exporter_uid, cr.m5_exporter_org, cr.m5_exporter_role, 835, cy - 22],
+                        ['M6_Cofactor', cr.m6_cofactor_uid, cr.m6_cofactor_org, cr.m6_cofactor_role, 835, cy + 6],
+                        ['M7_Armor', cr.m7_chassis_uid, cr.m7_chassis_org, cr.m7_chassis_role, 835, cy + 34]
+                    ].forEach(([rKey, uid, org, desc, nx, ny]) => {
+                        const isKs = Boolean(uidPipeSet[uid] && uidPipeSet[uid].size >= 2);
+                        // If `UID:${uid}` is already placed on the X=590 Keystone Spine, place a clean Composite Bridge node at X=835 and link them!
+                        const hasSpineNode = nodesMap.has(`UID:${uid}`);
+                        const laneNodeId = hasSpineNode ? `COMP:${cr.composite_id}:${uid}` : `UID:${uid}`;
+                        bridgeNodes[rKey] = laneNodeId;
+                        addNode(laneNodeId, {
+                            name: `${isKs ? '⭐ ' : ''}${uid} (${rKey.split('_')[0]})`,
+                            x: nx,
+                            y: ny,
+                            uid: uid,
+                            role: rKey,
+                            locked: true,
+                            isKeystone: isKs,
+                            org: org,
+                            pipeline: cr.composite_id,
+                            symbol: 'triangle',
+                            symbolSize: 18,
+                            detailTitle: `🔗 ${uid} · ${rKey} (${org})`,
+                            detailSub: desc,
+                            detailRule: `Composite Chain: ${cr.title} (${cr.handoff_mode})`,
+                            label: { position: 'top', distance: 3, color: isKs ? '#fde047' : '#cbd5e1', fontSize: 8.8 },
+                            itemStyle: { color: roleColor[rKey] || '#fbbf24', borderColor: isKs ? '#fde047' : '#ffffff', borderWidth: isKs ? 2.2 : 1.4 }
+                        });
+                        if (hasSpineNode) {
+                            const spineNd = nodesMap.get(`UID:${uid}`);
+                            if (!spineNd.pipelines.includes(cr.composite_id)) spineNd.pipelines.push(cr.composite_id);
+                            links.push({
+                                source: `UID:${uid}`,
+                                target: laneNodeId,
+                                value: `⭐ Reuses solved enzyme ${uid} in ${cr.composite_id}`,
+                                lineStyle: { color: '#fde047', width: 1.5, type: 'dotted', curveness: 0.10, opacity: 0.72 }
+                            });
+                        }
+                    });
+
+                    links.push({
+                        source: upNodeId,
+                        target: bridgeNodes['M5_Exporter'],
+                        value: cr.handoff_molecule_label,
+                        lineStyle: { color: '#fbbf24', width: 2.2, type: 'solid', curveness: 0.06 }
+                    });
+                    links.push({
+                        source: bridgeNodes['M5_Exporter'],
+                        target: downNodeId,
+                        value: `${cr.handoff_gist_props}/8 GiST Handoff`,
+                        lineStyle: { color: '#10b981', width: 2.2, type: 'solid', curveness: 0.06 }
+                    });
+                    links.push({
+                        source: bridgeNodes['M6_Cofactor'],
+                        target: downNodeId,
+                        value: 'M6 Cofactor Recycle Bus',
+                        lineStyle: { color: '#f59e0b', width: 1.7, type: 'dotted', curveness: 0.10 }
+                    });
+                    links.push({
+                        source: bridgeNodes['M7_Armor'],
+                        target: bridgeNodes['M5_Exporter'],
+                        value: 'M7 Consortium Chassis Shield',
+                        lineStyle: { color: '#c084fc', width: 1.6, type: 'solid', curveness: 0.08 }
+                    });
+                });
+
+                // Evenly space Center Spine Keystone Hubs (only spine `UID:*` nodes at X = 590)
+                const spineNodes = [];
+                nodesMap.forEach(nd => {
+                    if (String(nd.id).startsWith('UID:') && nd.uid && ((uidPipeSet[nd.uid] && uidPipeSet[nd.uid].size >= 2) || nd.pipelines.length >= 2) && nd.x === 590) {
+                        nd.isKeystone = true;
+                        nd.symbolSize = 25;
+                        nd.itemStyle.borderColor = '#fde047';
+                        nd.itemStyle.borderWidth = 2.8;
+                        spineNodes.push(nd);
+                    }
+                });
+                if (spineNodes.length > 0) {
+                    const ksStepY = spineNodes.length === 1 ? 0 : Math.min(62, Math.floor(445 / Math.max(1, spineNodes.length - 1)));
+                    const ksStartY = spineNodes.length === 1 ? 265 : Math.max(55, Math.floor(285 - ((spineNodes.length - 1) * ksStepY) / 2));
+                    spineNodes.forEach((kNode, kIdx) => {
+                        kNode.x = 590;
+                        kNode.y = ksStartY + kIdx * ksStepY;
+                    });
+                }
+
+                if (ACTIVE_GRAPH_FOCUS_PIPELINE) {
+                    const hubNode = nodesMap.get(`PZ:${ACTIVE_GRAPH_FOCUS_PIPELINE}`) || Array.from(nodesMap.values()).find(n => (n.pipelines || []).includes(ACTIVE_GRAPH_FOCUS_PIPELINE));
+                    if (hubNode) renderGraphInspectorForNode(hubNode);
+                }
+            }
+
+            // Collect unique Keystone UIDs for sidebar list
+            const seenKsUids = new Set();
             const keystoneHubs = [];
             nodesMap.forEach(nd => {
-                if (nd.uid && ((uidPipeSet[nd.uid] && uidPipeSet[nd.uid].size >= 2) || nd.pipelines.length >= 2)) {
-                    nd.isKeystone = true;
-                    nd.symbolSize = 26;
-                    nd.itemStyle.borderColor = '#fde047';
-                    nd.itemStyle.borderWidth = 2.8;
+                if (nd.uid && !seenKsUids.has(nd.uid) && ((uidPipeSet[nd.uid] && uidPipeSet[nd.uid].size >= 2) || nd.pipelines.length >= 2)) {
+                    seenKsUids.add(nd.uid);
                     keystoneHubs.push(nd);
                 }
             });
-            if (keystoneHubs.length > 0) {
-                const ksStepY = keystoneHubs.length === 1 ? 0 : Math.min(62, Math.floor(460 / Math.max(1, keystoneHubs.length - 1)));
-                const ksStartY = keystoneHubs.length === 1 ? 260 : Math.max(45, Math.floor(280 - ((keystoneHubs.length - 1) * ksStepY) / 2));
-                keystoneHubs.forEach((kNode, kIdx) => {
-                    kNode.x = 615;
-                    kNode.y = ksStartY + kIdx * ksStepY;
-                });
-            }
 
             const nodesArr = Array.from(nodesMap.values());
             const nCntEl = document.getElementById('pg-nodes-cnt');
@@ -6330,22 +6739,18 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             if (ksEl) {
                 ksEl.innerHTML = `<div style="color:#fde047;font-weight:800;font-size:0.74rem;margin-bottom:4px;">⭐ Shared Multi-Pipeline Keystone Hubs (${keystoneHubs.length}) — Click to Focus</div>` +
                     keystoneHubs.slice(0, 8).map(k => {
-                        const firstPipe = k.pipelines[0] || '';
+                        const allP = uidPipeSet[k.uid] ? Array.from(uidPipeSet[k.uid]) : k.pipelines;
+                        const firstPipe = allP.find(p => p.startsWith('comp-')) || allP[0] || '';
                         return `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px dashed #1e293b;font-size:0.71rem;">
                             <a class="tel-metric-link" href="/cards?hub=${encodeURIComponent(k.uid)}" style="color:#f8fafc;font-weight:800;font-family:ui-monospace,monospace;">⭐ ${k.uid}</a>
-                            <button type="button" class="kpi-pill-link" style="cursor:pointer;padding:1px 7px;font-size:0.66rem;border-color:#fde047;color:#fde047;" onclick="focusPipelineInGraph('${firstPipe}', false)" title="Pipelines bridged: ${k.pipelines.join(', ')}">🎯 Bridges ${k.pipelines.length} Pipelines</button>
+                            <button type="button" class="kpi-pill-link" style="cursor:pointer;padding:1px 7px;font-size:0.66rem;border-color:#fde047;color:#fde047;" onclick="focusPipelineInGraph('${firstPipe}', false)" title="Pipelines bridged: ${allP.join(', ')}">🎯 Bridges ${allP.length} Pipelines</button>
                         </div>`;
                     }).join('');
             }
 
-            // Auto-populate inspector if a specific pipeline is focused
-            if (ACTIVE_GRAPH_FOCUS_PIPELINE) {
-                const hubNode = nodesMap.get(`PZ:${ACTIVE_GRAPH_FOCUS_PIPELINE}`) || nodesArr.find(n => (n.pipelines || []).includes(ACTIVE_GRAPH_FOCUS_PIPELINE));
-                if (hubNode) renderGraphInspectorForNode(hubNode);
-            }
-
             chPuzzleGraph.setOption({
                 animation: false,
+                graphic: graphicHeaders,
                 tooltip: {
                     trigger: 'item',
                     backgroundColor: 'rgba(2,6,23,0.96)',
@@ -6354,14 +6759,14 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     formatter: function(params) {
                         if (params.dataType === 'node') {
                             const d = params.data;
-                            return `<div style="max-width:350px;white-space:normal;">
+                            return `<div style="max-width:360px;white-space:normal;">
                                 <b style="color:#38bdf8;">${d.detailTitle || d.name}</b><br>
                                 <span style="color:#cbd5e1;">${d.detailSub || ''}</span><br>
                                 <span style="color:#94a3b8;font-size:10.5px;">${d.detailRule || ''}</span><br>
-                                <span style="color:#34d399;font-size:10.5px;">Click node to inspect &amp; focus pipeline</span>
+                                <span style="color:#34d399;font-size:10.5px;">Click node to inspect details</span>
                             </div>`;
                         }
-                        return `<b style="color:#fbbf24;">${params.data.source} &rarr; ${params.data.target}</b><br>${params.data.value || ''}`;
+                        return `<b style="color:#fbbf24;">Reaction / Module Link</b><br>${params.data.value || ''}`;
                     }
                 },
                 series: [{
@@ -6369,7 +6774,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     layout: 'none',
                     animation: false,
                     roam: true,
-                    zoom: ACTIVE_GRAPH_FOCUS_PIPELINE ? 1.06 : 0.96,
+                    zoom: focusedComp ? 0.98 : (ACTIVE_GRAPH_FOCUS_PIPELINE ? 1.04 : 0.94),
                     draggable: false,
                     edgeSymbol: ['none', 'arrow'],
                     edgeSymbolSize: [4, 8],
@@ -6382,7 +6787,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                         formatter: '{b}'
                     },
                     labelLayout: {
-                        hideOverlap: true
+                        hideOverlap: !focusedComp
                     },
                     data: nodesArr,
                     links: links,
@@ -6398,8 +6803,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 if (params.dataType !== 'node') return;
                 const d = params.data || {};
                 renderGraphInspectorForNode(d);
-                // If user clicked a Pipeline Hub diamond node, toggle focus on that pipeline
-                if (d.id && String(d.id).startsWith('PZ:') && d.pipeline) {
+                if (d.id && String(d.id).startsWith('PZ:') && d.pipeline && !focusedComp) {
                     if (ACTIVE_GRAPH_FOCUS_PIPELINE !== d.pipeline) {
                         focusPipelineInGraph(d.pipeline, false);
                     }
@@ -6424,6 +6828,9 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 const m5Url = `/cards?hub=${encodeURIComponent(cr.m5_exporter_uid)}&challenger=${encodeURIComponent(cr.m6_cofactor_uid)}`;
                 const cmpUrl = `/compare?node1=${encodeURIComponent(cr.m5_exporter_uid)}&node2=${encodeURIComponent(cr.m6_cofactor_uid)}&preset=rangefinder`;
                 const isFocused = ACTIVE_GRAPH_FOCUS_PIPELINE === cr.composite_id;
+                const meta = COMPOSITE_STORY_META[cr.composite_id];
+                const upReadable = readablePipeLabel(cr.upstream_pipeline);
+                const downReadable = readablePipeLabel(cr.downstream_pipeline);
                 return `
                     <article id="pz-card-${cr.composite_id}" data-pipeline-id="${cr.composite_id}" class="puzzle-card ${isFocused ? 'is-focused-highlight' : ''}" style="border-color:rgba(192,132,252,0.45);background:linear-gradient(160deg,#0f152b 0%,#090e1d 100%);">
                         <div class="pz-card-top">
@@ -6443,13 +6850,14 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                                 </div>
                             </div>
                         </div>
+                        ${meta ? `<div style="margin:4px 0 8px 0;padding:6px 9px;background:rgba(2,6,23,0.65);border-left:3px solid #fde047;border-radius:5px;font-size:0.72rem;color:#e2e8f0;line-height:1.42;"><b style="color:#fde047;">${meta.whyTitle}:</b> ${meta.whyBody}</div>` : ''}
                         <div class="pz-slots-grid">
                             <div class="pz-slot-box is-locked" title="Upstream Pipeline A (M1..M4) -> Handoff Molecule: ${cr.handoff_molecule_label} (${cr.handoff_smiles}) -> Downstream Pipeline B (M1..M4)">
-                                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                                    <span style="font-weight:800;color:#38bdf8;">🔗 Stage A &rarr; B</span>
-                                    <a class="tel-metric-link" href="${upUrl}" style="color:#f8fafc;font-weight:800;font-family:ui-monospace,monospace;">${cr.upstream_pipeline.slice(0, 14)}&hellip;</a>
+                                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;min-inline-size:0;">
+                                    <span style="font-weight:800;color:#38bdf8;white-space:nowrap;">🔗 Stage A &rarr; B</span>
+                                    <a class="tel-metric-link single-line-ellipsis" href="${upUrl}" style="color:#f8fafc;font-weight:800;font-family:ui-monospace,monospace;max-inline-size:150px;" title="${cr.upstream_pipeline}">${upReadable}</a>
                                 </div>
-                                <div class="pz-slot-sub">&rarr; <b style="color:#34d399;">${cr.downstream_pipeline}</b> (${cr.handoff_molecule_label})</div>
+                                <div class="pz-slot-sub">&rarr; <b style="color:#34d399;">${downReadable}</b> (${cr.handoff_molecule_label})</div>
                             </div>
                             <div class="pz-slot-box is-locked" title="${cr.m5_exporter_role}">
                                 <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
