@@ -430,7 +430,7 @@ def get_swarm_policy_state(
                         FROM orphan_discoveries
                         WHERE status = 'Pending' AND family_name LIKE 'Pipeline Scout (%'
                         ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
-                        LIMIT 500
+                        LIMIT 25000
                     )
                     UNION ALL
                     (
@@ -438,7 +438,7 @@ def get_swarm_policy_state(
                         FROM orphan_discoveries
                         WHERE status = 'Pending' AND family_name LIKE 'Puzzle Retro-Feed (%'
                         ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
-                        LIMIT 500
+                        LIMIT 10000
                     )
                     UNION ALL
                     (
@@ -446,7 +446,7 @@ def get_swarm_policy_state(
                         FROM orphan_discoveries
                         WHERE status = 'Exploring'
                           AND (family_name LIKE 'Pipeline Scout (%' OR family_name LIKE 'Puzzle Retro-Feed (%')
-                        LIMIT 200
+                        LIMIT 500
                     )
                 )
                 SELECT
@@ -496,7 +496,7 @@ def get_swarm_policy_state(
         s_total,
     ) in raw_pipes:
         f_st = frontier_stats.get(pid, {"pending": 0, "exploring": 0, "explored": 0})
-        live_grad = max(int(grad_cnt or 0), atlas_live_counts.get(pid, 0))
+        live_grad = atlas_live_counts.get(pid, 0) if include_frontier_counts else int(grad_cnt or 0)
         slots_f = int(s_filled) if s_filled is not None else (4 if pkind == "compiled_4_of_4" else 2)
         slots_t = int(s_total) if s_total is not None else 4
         pipelines.append(
@@ -722,26 +722,27 @@ def scout_compiled_pipeline_frontier_nodes(
     conn: psycopg.Connection,
     pipeline_id: str,
     max_seeds: int = 8,
+    role_filter: str | None = None,
 ) -> list[tuple]:
     """
     Zero-Random Pipeline Scouter for Compiled 4/4 Pipelines (e.g. `kaist-colorectal-cancer-reversion`,
     `ptfe-to-bioceramic`, `plastics-upcycling`):
-      1. Selects locked/top M1_Anchor and M2_Scissor hub proteins for `pipeline_id` from
+      1. Selects locked/top M1_Anchor and/or M2_Scissor hub proteins for `pipeline_id` from
          `bio_domain_atlas` (and `bio_puzzle_slots` if present).
       2. Queries 1280-D HNSW nearest neighbors (`p2.embedding <=> hub.embedding`) that are NOT yet
          in `bio_domain_atlas` for `(pipeline_id, module_role)`.
       3. Enqueues them into `orphan_discoveries` with `status = 'Pending'` and
-         `family_name = 'Pipeline Scout (<pipeline_id> · <M1_Anchor|M2_Scissor>)'` so they
-         appear immediately as live `⏳ Pending` / `⚡ Exploring` rows & columns on
-         `http://localhost:8090/?pipeline=<pipeline_id>`.
+         `family_name = 'Pipeline Scout (<pipeline_id> · <M1_Anchor|M2_Scissor>)'`.
     """
     if max_seeds <= 0:
         return []
-    per_role = max(2, (max_seeds + 1) // 2)
+    want_m1 = role_filter in (None, "", "M1_Anchor")
+    want_m2 = role_filter in (None, "", "M2_Scissor")
+    per_role = max(2, max_seeds if (want_m1 ^ want_m2) else (max_seeds + 1) // 2)
     with conn.cursor() as cur:
         try:
             cur.execute("SET LOCAL prism.nprobe = 10;")
-            cur.execute("SET LOCAL hnsw.ef_search = 96;")
+            cur.execute("SET LOCAL hnsw.ef_search = 128;")
             cur.execute("SET LOCAL synchronous_commit = off;")
             cur.execute(
                 """
@@ -754,13 +755,14 @@ def scout_compiled_pipeline_frontier_nodes(
                             p.embedding AS hub_emb
                         FROM bio_domain_atlas a
                         JOIN proteins p ON p.uniprot_id = a.uniprot_id
-                        WHERE a.pipeline_family = %s
+                        WHERE %s
+                          AND a.pipeline_family = %s
                           AND a.module_role = 'M1_Anchor'
                           AND p.embedding IS NOT NULL
                         ORDER BY
-                            (a.uniprot_id IN ('Q9Y261', 'P10242', 'P35222', 'Q13485')) DESC,
-                            a.shannon_entropy DESC
-                        LIMIT 3
+                            (a.uniprot_id IN ('Q9Y261', 'P10242', 'P35222', 'Q13485') AND a.shannon_entropy >= 99.0) DESC,
+                            md5(a.uniprot_id || EXTRACT(MINUTE FROM NOW())::int::text) ASC
+                        LIMIT 8
                     )
                     UNION ALL
                     (
@@ -771,13 +773,13 @@ def scout_compiled_pipeline_frontier_nodes(
                             p.embedding AS hub_emb
                         FROM bio_domain_atlas s
                         JOIN proteins p ON p.uniprot_id = s.uniprot_id
-                        WHERE s.pipeline_family = %s
+                        WHERE %s
+                          AND s.pipeline_family = %s
                           AND s.module_role = 'M2_Scissor'
                           AND p.embedding IS NOT NULL
                         ORDER BY
-                            (s.uniprot_id IN ('Q92769', 'P70288', 'P56519', 'P80042')) DESC,
-                            s.shannon_entropy DESC
-                        LIMIT 3
+                            md5(s.uniprot_id || EXTRACT(MINUTE FROM NOW())::int::text) ASC
+                        LIMIT 8
                     )
                 ),
                 hnsw_scout AS (
@@ -806,9 +808,19 @@ def scout_compiled_pipeline_frontier_nodes(
                             WHERE p2.uniprot_id <> rh.hub_uid
                               AND p2.name LIKE '%%OS=%%'
                             ORDER BY p2.embedding <=> rh.hub_emb ASC
-                            LIMIT 64
+                            LIMIT 240
                         ) h
                         WHERE length(h.sequence) BETWEEN 55 AND 900
+                          AND h.dist <= 0.48
+                          AND (
+                              %s <> 'kaist-colorectal-cancer-reversion'
+                              OR split_part(split_part(h.name, 'OS=', 2), ' ', 1) = ANY(ARRAY[
+                                  'Homo', 'Mus', 'Rattus', 'Gallus', 'Danio', 'Xenopus',
+                                  'Pan', 'Macaca', 'Pongo', 'Bos', 'Canis', 'Sus', 'Equus',
+                                  'Oryctolagus', 'Cricetulus', 'Mesocricetus', 'Callithrix',
+                                  'Drosophila', 'Caenorhabditis', 'Saccharomyces', 'Schizosaccharomyces', 'Dictyostelium'
+                              ])
+                          )
                           AND NOT EXISTS (
                               SELECT 1 FROM bio_domain_atlas ex
                               WHERE ex.pipeline_family = %s
@@ -820,7 +832,7 @@ def scout_compiled_pipeline_frontier_nodes(
                               WHERE od.bait_id = rh.hub_uid
                                 AND od.orphan_id = h.uniprot_id
                                 AND od.family_name LIKE 'Pipeline Scout (%%'
-                                AND od.status = 'Explored'
+                                AND od.status IN ('Explored', 'Exploring', 'Pending')
                           )
                         ORDER BY
                             (rh.mod_role = 'M2_Scissor' AND length(h.sequence) BETWEEN 160 AND 680) DESC,
@@ -866,7 +878,7 @@ def scout_compiled_pipeline_frontier_nodes(
                 FROM hnsw_scout hs
                 ORDER BY hs.cand_uid, hs.vec_dist ASC;
                 """,
-                (pipeline_id, pipeline_id, pipeline_id, pipeline_id, per_role),
+                (want_m1, pipeline_id, want_m2, pipeline_id, pipeline_id, pipeline_id, pipeline_id, per_role),
             )
             rows = cur.fetchall()
             cur.execute(
@@ -932,23 +944,39 @@ def graduate_pipeline_discoveries_to_atlas(
                         ws.vdist AS vector_distance
                     FROM wave_scout ws
                     JOIN proteins p ON p.uniprot_id = ws.uid
-                    WHERE ws.vdist <= 0.65
+                    WHERE ws.vdist <= 0.54
                       AND length(p.sequence) BETWEEN 55 AND 900
                     ORDER BY ws.uid, ws.fam, ws.vdist ASC
                 ),
-                filtered AS (
-                    SELECT rc.*
+                ranked_role AS (
+                    SELECT
+                        rc.*,
+                        ROW_NUMBER() OVER (PARTITION BY rc.pid, rc.mod_role ORDER BY rc.vector_distance ASC) AS role_rn
                     FROM ready_candidates rc
                     WHERE rc.pid <> ''
                       AND rc.mod_role IN ('M1_Anchor', 'M2_Scissor')
                       AND (rc.mod_role <> 'M2_Scissor' OR rc.mw_kda BETWEEN 16.0 AND 75.0)
+                      AND (
+                          rc.pid <> 'kaist-colorectal-cancer-reversion'
+                          OR split_part(rc.org_name, ' ', 1) = ANY(ARRAY[
+                              'Homo', 'Mus', 'Rattus', 'Gallus', 'Danio', 'Xenopus',
+                              'Pan', 'Macaca', 'Pongo', 'Bos', 'Canis', 'Sus', 'Equus',
+                              'Oryctolagus', 'Cricetulus', 'Mesocricetus', 'Callithrix',
+                              'Drosophila', 'Caenorhabditis', 'Saccharomyces', 'Schizosaccharomyces', 'Dictyostelium'
+                          ])
+                      )
                       AND NOT EXISTS (
                           SELECT 1 FROM bio_domain_atlas ex
                           WHERE ex.pipeline_family = rc.pid
                             AND ex.module_role = rc.mod_role
                             AND ex.uniprot_id = rc.uid
                       )
-                    ORDER BY rc.vector_distance ASC
+                ),
+                filtered AS (
+                    SELECT *
+                    FROM ranked_role
+                    WHERE role_rn <= GREATEST(1, (%s + 1) / 2)
+                    ORDER BY role_rn ASC, vector_distance ASC
                     LIMIT %s
                 ),
                 ins AS (
@@ -977,7 +1005,7 @@ def graduate_pipeline_discoveries_to_atlas(
                 FROM ins
                 GROUP BY pipeline_family;
                 """,
-                (scout_uids, scout_fams, scout_orgs, scout_dists, max_per_wave),
+                (scout_uids, scout_fams, scout_orgs, scout_dists, max_per_wave, max_per_wave),
             )
             grad_rows = cur.fetchall()
             tot_grad = 0
@@ -987,11 +1015,14 @@ def graduate_pipeline_discoveries_to_atlas(
                 cur.execute(
                     """
                     UPDATE swarm_pipeline_policies
-                    SET graduated_count = graduated_count + %s,
+                    SET graduated_count = (
+                            SELECT COUNT(*) FROM bio_domain_atlas
+                            WHERE pipeline_family = %s AND subtype = 'Swarm_Live_Discovery'
+                        ),
                         updated_at = NOW()
                     WHERE pipeline_id = %s;
                     """,
-                    (c_int, pfam),
+                    (pfam, pfam),
                 )
             if not conn.autocommit:
                 conn.commit()
@@ -1104,39 +1135,64 @@ def claim_policy_weighted_wave_nodes(
     seen_uids: set[str] = set()
     active_claimed_count = 0
 
-    # Batch-fetch currently Pending & unleased pipeline/puzzle edges in one sub-millisecond index scan
-    pending_by_pid: dict[str, list[tuple]] = {}
+    # Stratified batch-fetch of Pending & unleased edges partitioned by (pipeline_id, module_role)
+    # so no single runaway pipeline or role (e.g. M1_Anchor) can crowd out M2_Scissor or sibling pipelines!
+    pending_by_pid_role: dict[tuple[str, str], list[tuple]] = {}
+    puzzle_roles_by_pid: dict[str, list[str]] = {}
     with conn.cursor() as cur:
         cur.execute("SET LOCAL synchronous_commit = off;")
         cur.execute(
             """
-            (
-                SELECT od.id, od.orphan_id, od.family_name, COALESCE(od.orphan_organism, 'Extremophile sp.'), od.vector_distance
-                FROM orphan_discoveries od
-                WHERE od.status = 'Pending' AND od.family_name LIKE 'Pipeline Scout (%'
-                  AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
-                ORDER BY od.vector_distance ASC, od.id ASC
-                LIMIT 280
+            WITH raw_pend AS (
+                (
+                    SELECT od.id, od.orphan_id, od.family_name, COALESCE(od.orphan_organism, 'Extremophile sp.') AS org, od.vector_distance
+                    FROM orphan_discoveries od
+                    WHERE od.status = 'Pending' AND od.family_name LIKE 'Pipeline Scout (%'
+                      AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
+                    ORDER BY od.vector_distance ASC, od.id ASC
+                    LIMIT 25000
+                )
+                UNION ALL
+                (
+                    SELECT od.id, od.orphan_id, od.family_name, COALESCE(od.orphan_organism, 'Archaea sp.') AS org, od.vector_distance
+                    FROM orphan_discoveries od
+                    WHERE od.status = 'Pending' AND od.family_name LIKE 'Puzzle Retro-Feed (%'
+                      AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
+                    ORDER BY od.vector_distance ASC, od.id ASC
+                    LIMIT 10000
+                )
+            ),
+            stratified AS (
+                SELECT
+                    id, orphan_id, family_name, org, vector_distance,
+                    ROW_NUMBER() OVER (PARTITION BY family_name ORDER BY vector_distance ASC, id ASC) AS fam_rn
+                FROM raw_pend
             )
-            UNION ALL
-            (
-                SELECT od.id, od.orphan_id, od.family_name, COALESCE(od.orphan_organism, 'Archaea sp.'), od.vector_distance
-                FROM orphan_discoveries od
-                WHERE od.status = 'Pending' AND od.family_name LIKE 'Puzzle Retro-Feed (%'
-                  AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
-                ORDER BY od.vector_distance ASC, od.id ASC
-                LIMIT 280
-            );
+            SELECT id, orphan_id, family_name, org, vector_distance
+            FROM stratified
+            WHERE fam_rn <= 96
+            ORDER BY fam_rn ASC, vector_distance ASC;
             """
         )
         for edge_id, o_uid, fam, o_org, v_dist in cur.fetchall():
             if fam.startswith("Pipeline Scout ("):
-                pid_key = fam.split("Pipeline Scout (", 1)[1].split(" ·", 1)[0].strip()
+                inner = fam.split("Pipeline Scout (", 1)[1].rsplit(")", 1)[0]
+                parts = inner.split(" · ", 1)
+                pid_key = parts[0].strip()
+                role_key = parts[1].strip() if len(parts) > 1 else "M1_Anchor"
             elif fam.startswith("Puzzle Retro-Feed ("):
-                pid_key = fam.split("Puzzle Retro-Feed (", 1)[1].split(" ·", 1)[0].split(")", 1)[0].strip()
+                inner = fam.split("Puzzle Retro-Feed (", 1)[1].rsplit(")", 1)[0]
+                parts = inner.split(" · ", 1)
+                pid_key = parts[0].strip()
+                role_key = parts[1].strip() if len(parts) > 1 else "Missing M2"
+                rlist = puzzle_roles_by_pid.setdefault(pid_key, [])
+                if role_key not in rlist:
+                    rlist.append(role_key)
             else:
                 continue
-            pending_by_pid.setdefault(pid_key, []).append((int(edge_id), o_uid, fam, o_org, float(v_dist)))
+            pending_by_pid_role.setdefault((pid_key, role_key), []).append(
+                (int(edge_id), o_uid, fam, o_org, float(v_dist))
+            )
 
     for p in pol["pipelines"]:
         quota = int(p.get("wave_quota") or 0)
@@ -1146,35 +1202,92 @@ def claim_policy_weighted_wave_nodes(
         pkind = p["pipeline_kind"]
         got_for_p = 0
 
-        for _eid, o_uid, fam, o_org, v_dist in pending_by_pid.get(pid, []):
-            if got_for_p >= quota:
-                break
-            if o_uid in seen_uids:
-                continue
-            seen_uids.add(o_uid)
-            candidate_nodes.append(((o_uid, fam, o_org, v_dist, 1), pid))
-            got_for_p += 1
-
-        pending_remaining = max(0, len(pending_by_pid.get(pid, [])) - got_for_p)
-        if got_for_p < quota or pending_remaining < 3:
-            need_claim = max(0, quota - got_for_p)
-            scout_target = need_claim + 4
-            if pkind == "compiled_4_of_4":
-                fresh = scout_compiled_pipeline_frontier_nodes(conn, pid, max_seeds=scout_target)
-            elif open_puzzle_scouter is not None:
-                fresh = open_puzzle_scouter(conn, max_seeds=scout_target, target_puzzle_id=pid)
+        if pkind == "compiled_4_of_4":
+            pend_m1 = pending_by_pid_role.get((pid, "M1_Anchor"), [])
+            pend_m2 = pending_by_pid_role.get((pid, "M2_Scissor"), [])
+            if quota == 1:
+                role_plan = [("M2_Scissor", 1), ("M1_Anchor", 0)] if len(pend_m2) <= len(pend_m1) else [("M1_Anchor", 1), ("M2_Scissor", 0)]
             else:
-                fresh = []
+                q_m1 = quota // 2
+                q_m2 = quota - q_m1
+                role_plan = [("M1_Anchor", q_m1), ("M2_Scissor", q_m2)]
 
-            for nd in fresh:
-                if got_for_p >= quota:
-                    break
-                o_uid = nd[0]
-                if o_uid in seen_uids:
+            for role_name, r_quota in role_plan:
+                if r_quota <= 0:
                     continue
-                seen_uids.add(o_uid)
-                candidate_nodes.append((nd, pid))
-                got_for_p += 1
+                got_r = 0
+                r_bucket = pending_by_pid_role.get((pid, role_name), [])
+                for _eid, o_uid, fam, o_org, v_dist in r_bucket:
+                    if got_r >= r_quota or got_for_p >= quota:
+                        break
+                    if o_uid in seen_uids:
+                        continue
+                    seen_uids.add(o_uid)
+                    candidate_nodes.append(((o_uid, fam, o_org, v_dist, 1), pid))
+                    got_r += 1
+                    got_for_p += 1
+
+                rem_r = max(0, len(r_bucket) - got_r)
+                if got_r < r_quota or rem_r < 3:
+                    fresh_r = scout_compiled_pipeline_frontier_nodes(
+                        conn,
+                        pid,
+                        max_seeds=max(4, (r_quota - got_r) + 4),
+                        role_filter=role_name,
+                    )
+                    for nd in fresh_r:
+                        if got_r >= r_quota or got_for_p >= quota:
+                            break
+                        if nd[0] in seen_uids:
+                            continue
+                        seen_uids.add(nd[0])
+                        candidate_nodes.append((nd, pid))
+                        got_r += 1
+                        got_for_p += 1
+
+            # Spillover fill from sibling role if one role had fewer unique candidates than r_quota
+            if got_for_p < quota:
+                for role_name in ("M2_Scissor", "M1_Anchor"):
+                    for _eid, o_uid, fam, o_org, v_dist in pending_by_pid_role.get((pid, role_name), []):
+                        if got_for_p >= quota:
+                            break
+                        if o_uid in seen_uids:
+                            continue
+                        seen_uids.add(o_uid)
+                        candidate_nodes.append(((o_uid, fam, o_org, v_dist, 1), pid))
+                        got_for_p += 1
+        else:
+            # Open Puzzle: round-robin evenly across all unlocked Missing M1..M4 slots
+            p_roles = puzzle_roles_by_pid.get(pid, [])
+            idx_map = {rk: 0 for rk in p_roles}
+            made_progress = True
+            while got_for_p < quota and made_progress and p_roles:
+                made_progress = False
+                for rk in p_roles:
+                    if got_for_p >= quota:
+                        break
+                    bkt = pending_by_pid_role.get((pid, rk), [])
+                    while idx_map[rk] < len(bkt):
+                        _eid, o_uid, fam, o_org, v_dist = bkt[idx_map[rk]]
+                        idx_map[rk] += 1
+                        if o_uid not in seen_uids:
+                            seen_uids.add(o_uid)
+                            candidate_nodes.append(((o_uid, fam, o_org, v_dist, 1), pid))
+                            got_for_p += 1
+                            made_progress = True
+                            break
+
+            total_pz_pend = sum(len(pending_by_pid_role.get((pid, rk), [])) for rk in p_roles)
+            if (got_for_p < quota or (total_pz_pend - got_for_p) < 3) and open_puzzle_scouter is not None:
+                fresh = open_puzzle_scouter(conn, max_seeds=max(4, quota - got_for_p + 4), target_puzzle_id=pid)
+                for nd in fresh:
+                    if got_for_p >= quota:
+                        break
+                    if nd[0] in seen_uids:
+                        continue
+                    seen_uids.add(nd[0])
+                    candidate_nodes.append((nd, pid))
+                    got_for_p += 1
 
     claimed_nodes: list[tuple] = []
     if candidate_nodes:
