@@ -989,21 +989,43 @@ HTML_TEMPLATE = """
         #tip-ledger-scissor { position-anchor: --anc-ledger-scissor; bottom: calc(anchor(top) + 6px); right: anchor(right); left: auto; top: auto; }
         #tip-ledger-globular { position-anchor: --anc-ledger-globular; bottom: calc(anchor(top) + 6px); right: anchor(right); left: auto; top: auto; }
 
+        .thresh-meter-wrap {
+            position: relative;
+            width: 100%;
+            margin: 7px 0 13px 0;
+        }
         .thresh-meter {
             display: grid;
             grid-template-columns: 1fr 1fr 1.2fr;
-            height: 7px;
+            column-gap: 2px;
+            height: 8px;
             border-radius: 999px;
             overflow: hidden;
-            margin: 7px 0 5px 0;
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            background: #020617;
             border: 1px solid #334155;
         }
+        .thresh-pin {
+            position: absolute;
+            top: 9px;
+            transform: translateX(-50%);
+            color: #ffffff;
+            font-size: 0.68rem;
+            line-height: 1;
+            pointer-events: none;
+            user-select: none;
+            text-shadow: 0 1px 2px rgba(2, 6, 23, 0.95);
+        }
         .thresh-legend {
-            display: flex;
-            justify-content: space-between;
+            display: grid;
+            grid-template-columns: 1fr 1fr 1.2fr;
+            column-gap: 6px;
             font-size: 0.69rem;
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
             margin-bottom: 6px;
+            line-height: 1.28;
         }
 
         .bottom-split {
@@ -1940,6 +1962,26 @@ HTML_TEMPLATE = """
             }
         }
 
+        // Map `val` piecewise-linearly into the 3 visual regime columns of `.thresh-meter`
+        // (`grid-template-columns: 1fr 1fr 1.2fr` -> [0..31.25%], [31.25..62.50%], [62.50..100%])
+        // using identical boundary inequalities to `evaluateSliderZone` so the `▲` pin always
+        // lands inside its active colored segment at the exact sub-range proportion.
+        function computeThreshMeterPct(val, min, low, high, max, inverse = false) {
+            const v = Math.max(min, Math.min(max, Number(val)));
+            const inSeg1 = inverse ? (v <= low) : (v < low);
+            const inSeg2 = inverse ? (v > low && v <= high) : (v >= low && v < high);
+            if (inSeg1) {
+                const t = (v - min) / Math.max(1e-9, low - min);
+                return 2.5 + Math.max(0, Math.min(1, t)) * (29.0 - 2.5);
+            }
+            if (inSeg2) {
+                const t = (v - low) / Math.max(1e-9, high - low);
+                return 33.5 + Math.max(0, Math.min(1, t)) * (60.2 - 33.5);
+            }
+            const t = (v - high) / Math.max(1e-9, max - high);
+            return 64.8 + Math.max(0, Math.min(1, t)) * (97.5 - 64.8);
+        }
+
         function syncSliderLabels() {
             Object.keys(SLIDER_SPECS).forEach(key => {
                 const spec = SLIDER_SPECS[key];
@@ -1950,7 +1992,7 @@ HTML_TEMPLATE = """
                 const val = Number(input.value);
                 const min = Number(input.min || 0);
                 const max = Number(input.max || 100);
-                const pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
+                const pct = computeThreshMeterPct(val, min, spec.low, spec.high, max, spec.inverse);
 
                 const zone = evaluateSliderZone(spec, val);
                 const formatted = val.toFixed(spec.decimals) + spec.unit;
@@ -1982,13 +2024,13 @@ HTML_TEMPLATE = """
                             <span style="color:${zone.color};font-weight:800;font-family:monospace;">${formatted} · ${zone.tag}</span>
                         </div>
                         <div style="font-size:0.72rem;font-weight:700;color:${zone.color};margin-bottom:4px;">${zone.title}</div>
-                        <div style="position:relative;padding-bottom:10px;">
+                        <div class="thresh-meter-wrap">
                             <div class="thresh-meter">
                                 <div style="background:${leftColor};"></div>
                                 <div style="background:#f59e0b;"></div>
                                 <div style="background:${rightColor};"></div>
                             </div>
-                            <div style="position:absolute;left:calc(${pct.toFixed(1)}% - 5px);top:10px;color:#fff;font-size:0.68rem;line-height:1;">▲</div>
+                            <div class="thresh-pin" style="left:${pct.toFixed(2)}%;">▲</div>
                         </div>
                         <div class="thresh-legend">
                             <span style="color:${leftColor};">${spec.lowLabel}</span>
@@ -3348,7 +3390,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                         `Cα: ${data.globular.ca_count} | pLDDT: ${data.globular.mean_plddt.toFixed(1)} | Rg: ${data.globular.radius_of_gyration.toFixed(1)} Å`;
 
                     const gInfo = evaluateGravyRange(activeAnchor.gravy);
-                    const gPct = Math.max(0, Math.min(100, ((Number(activeAnchor.gravy) - (-1.0)) / (1.5 - (-1.0))) * 100));
+                    const gPct = computeThreshMeterPct(Number(activeAnchor.gravy), -1.20, -0.20, 0.25, 1.50, false);
                     const mw = Number(activeScissor.mw);
                     const pi = Number(activeScissor.pi);
                     const reactorPh = currentSwarmData ? Number(currentSwarmData.preset.ph) : 7.0;
@@ -3463,18 +3505,18 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                             <div style="color:#cbd5e1;font-size:0.73rem;margin-bottom:6px;">
                                 <b>GRAVY</b> (<b>G</b>rand <b>A</b>verage of <b>Hy</b>dropathy) averages Kyte–Doolittle amino acid hydropathy values from <code>−4.5</code> (charged Arg) to <code>+4.5</code> (hydrophobic Ile) via PostgreSQL <code>gravy_score(seq)</code>.
                             </div>
-                            <div style="position:relative;padding-bottom:10px;">
+                            <div class="thresh-meter-wrap">
                                 <div class="thresh-meter">
                                     <div style="background:#f43f5e;"></div>
                                     <div style="background:#f59e0b;"></div>
                                     <div style="background:#10b981;"></div>
                                 </div>
-                                <div style="position:absolute;left:calc(${gPct.toFixed(1)}% - 5px);top:10px;color:#fff;font-size:0.68rem;line-height:1;">▲</div>
+                                <div class="thresh-pin" style="left:${gPct.toFixed(2)}%;">▲</div>
                             </div>
                             <div class="thresh-legend">
                                 <span style="color:#f43f5e;">&lt; −0.20 Weak</span>
                                 <span style="color:#fbbf24;">−0.20..+0.25 Mod</span>
-                                <span style="color:#10b981;">&gt; +0.25 Good / ≥ +0.60 Elite</span>
+                                <span style="color:#10b981;">&ge; +0.25 Good / &ge; +0.60 Elite</span>
                             </div>
                             <div style="color:#e2e8f0;font-size:0.73rem;border-top:1px solid #1e293b;padding-top:5px;">${gInfo.verdict}</div>
                             <div class="formula-note">GRAVY = (1 / N) · Σ KyteDoolittle(AA<sub>i</sub>) &nbsp;→&nbsp; A<sub>boost</sub> = ${document.getElementById('sl-boost').value}×</div>
