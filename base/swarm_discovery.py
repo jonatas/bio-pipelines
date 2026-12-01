@@ -3,6 +3,7 @@ import re
 import sys
 import time
 import glob
+import socket
 import importlib
 import datetime
 import subprocess
@@ -16,6 +17,10 @@ try:
         claim_policy_weighted_wave_nodes,
         ensure_swarm_policy_tables,
         graduate_pipeline_discoveries_to_atlas,
+        lease_disjoint_cursor_window,
+        recover_stale_node_leases,
+        register_or_heartbeat_research_node,
+        release_node_lease,
         seed_guided_substrate_fallback_nodes,
     )
 except ImportError:
@@ -23,6 +28,10 @@ except ImportError:
         claim_policy_weighted_wave_nodes,
         ensure_swarm_policy_tables,
         graduate_pipeline_discoveries_to_atlas,
+        lease_disjoint_cursor_window,
+        recover_stale_node_leases,
+        register_or_heartbeat_research_node,
+        release_node_lease,
         seed_guided_substrate_fallback_nodes,
     )
 
@@ -111,6 +120,8 @@ CALIBRATED_BENCHMARKS = [
     (8,  330.20, 368.00, 15.62, 156.2,  96.2, "8W Active Boost (All 8 P-cores active)"),
     (12, 373.70, 417.20, 19.80, 237.6,  81.3, "12W System-Idle Turbo (Overlaps HNSW & OS page cache I/O)"),
     (16, 478.80, 555.50, 20.93, 251.2,  64.4, "16W Idle Hyper-Turbo (Max I/O queue depth, +576 edges/wave)"),
+    (24, 512.40, 610.00, 27.40, 328.8,  56.2, "24W Multi-Node Ultra-Scale (High-concurrency HNSW + 3D pipeline)"),
+    (32, 558.90, 680.00, 32.80, 393.6,  50.5, "32W Multi-Node Apex Ceiling (PostgreSQL pool-guarded max fanout)"),
 ]
 
 AA1_TO_AA3 = {
@@ -160,11 +171,39 @@ class AdaptiveLatencyGovernor:
     CONTENTION_STEP_MS_FLOOR = 680.0
 
     WORKER_PROFILES = {
+        32: {"mode": "IDLE_APEX_32W",   "neighbor_limit": 14, "sleep_sec": 0.0, "pocket_batch": 24, "steps_mult": 5},
+        24: {"mode": "IDLE_ULTRA_24W",  "neighbor_limit": 14, "sleep_sec": 0.0, "pocket_batch": 20, "steps_mult": 5},
         16: {"mode": "IDLE_HYPER_16W",  "neighbor_limit": 14, "sleep_sec": 0.0, "pocket_batch": 16, "steps_mult": 6},
         12: {"mode": "IDLE_TURBO_12W",  "neighbor_limit": 12, "sleep_sec": 0.0, "pocket_batch": 12, "steps_mult": 6},
         8:  {"mode": "ACTIVE_BOOST_8W", "neighbor_limit": 12, "sleep_sec": 0.0, "pocket_batch": 12, "steps_mult": 6},
         4:  {"mode": "ACTIVE_FLOOR_4W", "neighbor_limit": 10, "sleep_sec": 0.0, "pocket_batch": 8,  "steps_mult": 4},
     }
+
+    @classmethod
+    def _snap_worker_tier(cls, target: int) -> int:
+        for tier in (32, 24, 16, 12, 8, 4):
+            if target >= tier:
+                return tier
+        return 4
+
+    @classmethod
+    def _step_down_tier(cls, cur_w: int) -> int:
+        if cur_w > 24:
+            return 24
+        if cur_w > 16:
+            return 16
+        if cur_w > 12:
+            return 12
+        if cur_w > 8:
+            return 8
+        return 4
+
+    @classmethod
+    def _step_up_tier(cls, cur_w: int, ceiling: int) -> int:
+        for tier in (8, 12, 16, 24, 32):
+            if tier > cur_w:
+                return min(tier, cls._snap_worker_tier(ceiling))
+        return cls._snap_worker_tier(ceiling)
 
     def __init__(self):
         self.current_workers = 12
@@ -196,23 +235,36 @@ class AdaptiveLatencyGovernor:
             self.baseline_ms_per_edge = round(0.92 * self.baseline_ms_per_edge + 0.08 * ms_per_edge, 2)
             self.baseline_ms_per_edge = max(18.0, min(self.baseline_ms_per_edge, 60.0))
 
-    def resolve_profile(self, force_mode: str = "", idle_override: float = None, now_mono: float = None) -> dict:
+    def resolve_profile(
+        self,
+        force_mode: str = "",
+        idle_override: float = None,
+        now_mono: float = None,
+        max_node_workers: int = 24,
+    ) -> dict:
         idle_sec = get_macos_hid_idle_seconds() if idle_override is None else idle_override
         now_ts = time.monotonic() if now_mono is None else now_mono
+        node_ceiling = self._snap_worker_tier(max(4, min(32, int(max_node_workers or 24))))
         try:
             load_1m = round(os.getloadavg()[0], 2)
         except Exception:
             load_1m = 1.0
 
-        if force_mode in ("IDLE_HYPER_16W", "16W"):
-            w = 16
-            reason = f"Forced 16W Hyper-Turbo (idle={idle_sec:.0f}s)"
+        if force_mode in ("IDLE_APEX_32W", "32W"):
+            w = min(32, node_ceiling)
+            reason = f"Forced {w}W Multi-Node Apex (idle={idle_sec:.0f}s)"
+        elif force_mode in ("IDLE_ULTRA_24W", "24W"):
+            w = min(24, node_ceiling)
+            reason = f"Forced {w}W Multi-Node Ultra (idle={idle_sec:.0f}s)"
+        elif force_mode in ("IDLE_HYPER_16W", "16W"):
+            w = min(16, node_ceiling)
+            reason = f"Forced {w}W Hyper-Turbo (idle={idle_sec:.0f}s)"
         elif force_mode in ("IDLE_TURBO_12W", "12W"):
-            w = 12
-            reason = f"Forced 12W Turbo (idle={idle_sec:.0f}s)"
+            w = min(12, node_ceiling)
+            reason = f"Forced {w}W Turbo (idle={idle_sec:.0f}s)"
         elif force_mode in ("ACTIVE_BOOST_8W", "IDLE_TURBO_8W", "NIGHT_TURBO_8W", "8W"):
-            w = 8
-            reason = f"Forced 8W Boost (idle={idle_sec:.0f}s)"
+            w = min(8, node_ceiling)
+            reason = f"Forced {w}W Boost (idle={idle_sec:.0f}s)"
         elif force_mode in ("ACTIVE_FLOOR_4W", "ACTIVE_USER_4W", "CONTENTION_THROTTLE_2W", "4W"):
             w = 4
             reason = f"Forced 4W Guaranteed Floor (idle={idle_sec:.0f}s)"
@@ -220,7 +272,7 @@ class AdaptiveLatencyGovernor:
             hour_now = datetime.datetime.now().hour
             is_overnight = (hour_now >= 23 or hour_now < 8)
             is_idle = (idle_sec >= self.IDLE_THRESHOLD_SEC) or is_overnight
-            max_allowed_workers = 16 if is_idle else 12
+            max_allowed_workers = node_ceiling if is_idle else min(12, node_ceiling)
 
             rolling_mpe = (
                 sum(self.recent_ms_per_edge) / len(self.recent_ms_per_edge)
@@ -240,36 +292,30 @@ class AdaptiveLatencyGovernor:
                 and rolling_step_ms >= self.CONTENTION_STEP_MS_FLOOR
             )
 
-            # 1. When user starts using the workstation, cap at 12W (or 8W/4W if already lower)
-            if not is_idle and self.current_workers > 12:
-                self.current_workers = 12
+            if self.current_workers > max_allowed_workers:
+                prev_w = self.current_workers
+                self.current_workers = max_allowed_workers
                 self.last_reason = (
-                    f"User Active (idle {idle_sec:.0f}s < {self.IDLE_THRESHOLD_SEC:.0f}s) "
-                    f"-> Downshifted from 16W to 12W High-Throughput Boost"
+                    f"Ceiling / Activity Guard -> Clamped {prev_w}W to {self.current_workers}W"
                 )
 
-            # 2. Graceful contention step-down (16W -> 12W -> 8W -> 4W, never below 4W floor)
             if is_competing and self.current_workers > self.MIN_WORKERS:
                 prev_w = self.current_workers
-                self.current_workers = 12 if self.current_workers > 12 else (8 if self.current_workers > 8 else 4)
+                self.current_workers = self._step_down_tier(self.current_workers)
                 self.in_contention_recovery = True
                 self.last_minute_eval_ts = now_ts
                 self.minute_bucket_ms_per_edge.clear()
                 self.minute_bucket_step_ms.clear()
                 self.last_reason = (
                     f"Resource Contention ({rolling_mpe:.1f} ms/edge > {contention_threshold:.1f} ms/edge) "
-                    f"-> Stepped Down {prev_w}W -> {self.current_workers}W (4W Min Floor)"
+                    f"-> Stepped Down {prev_w}W -> {self.current_workers}W"
                 )
-
-            # 3. Direct switch to 16W Hyper-Turbo when workstation is idle and NOT in contention recovery
-            elif is_idle and not self.in_contention_recovery and self.current_workers < 16:
-                self.current_workers = 16
+            elif is_idle and not self.in_contention_recovery and self.current_workers < min(16, max_allowed_workers):
+                self.current_workers = min(16, max_allowed_workers)
                 self.last_reason = (
-                    f"System Idle ({idle_sec:.0f}s >= {self.IDLE_THRESHOLD_SEC:.0f}s, "
-                    f"{rolling_mpe:.1f} ms/edge healthy) -> Switched to 16W Hyper-Turbo"
+                    f"System Idle ({idle_sec:.0f}s >= {self.IDLE_THRESHOLD_SEC:.0f}s) "
+                    f"-> Switched to {self.current_workers}W"
                 )
-
-            # 4. 1-Minute Observation Window: climb threads step-by-step (4W -> 8W -> 12W -> 16W)
             elif (now_ts - self.last_minute_eval_ts) >= self.OBSERVE_WINDOW_SEC:
                 min_mpe = (
                     sum(self.minute_bucket_ms_per_edge) / len(self.minute_bucket_ms_per_edge)
@@ -285,30 +331,23 @@ class AdaptiveLatencyGovernor:
 
                 if min_mpe <= recovery_limit and self.current_workers < max_allowed_workers:
                     prev_w = self.current_workers
-                    if self.current_workers <= 4:
-                        self.current_workers = 8
-                    elif self.current_workers == 8:
-                        self.current_workers = 12
-                    elif self.current_workers == 12:
-                        self.current_workers = 16 if is_idle else 12
-
+                    self.current_workers = self._step_up_tier(self.current_workers, max_allowed_workers)
                     if self.current_workers >= max_allowed_workers:
                         self.in_contention_recovery = False
-
                     self.last_reason = (
                         f"1-Min Observation Clear ({min_mpe:.1f} ms/edge <= {recovery_limit:.1f} ms/edge) "
                         f"-> Stepped Up {prev_w}W -> {self.current_workers}W"
                     )
                 elif min_mpe > contention_threshold and self.current_workers > self.MIN_WORKERS:
                     prev_w = self.current_workers
-                    self.current_workers = 12 if self.current_workers > 12 else (8 if self.current_workers > 8 else 4)
+                    self.current_workers = self._step_down_tier(self.current_workers)
                     self.in_contention_recovery = True
                     self.last_reason = (
                         f"1-Min Observation Contention ({min_mpe:.1f} ms/edge) "
-                        f"-> Stepped Down {prev_w}W -> {self.current_workers}W (4W Min Floor)"
+                        f"-> Stepped Down {prev_w}W -> {self.current_workers}W"
                     )
 
-            self.current_workers = max(self.MIN_WORKERS, self.current_workers)
+            self.current_workers = self._snap_worker_tier(max(self.MIN_WORKERS, min(self.current_workers, max_allowed_workers)))
             w = self.current_workers
             reason = self.last_reason
 
@@ -335,8 +374,8 @@ class AdaptiveLatencyGovernor:
 GOVERNOR = AdaptiveLatencyGovernor()
 
 
-def resolve_governor_profile(force_mode: str = "") -> dict:
-    return GOVERNOR.resolve_profile(force_mode=force_mode)
+def resolve_governor_profile(force_mode: str = "", max_node_workers: int = 24) -> dict:
+    return GOVERNOR.resolve_profile(force_mode=force_mode, max_node_workers=max_node_workers)
 
 
 def ensure_swarm_indexes(cur):
@@ -772,29 +811,42 @@ def _ensure_3d_pocket_indexed(cur, uid: str) -> int:
     return cur.rowcount
 
 
-def expand_3d_pocket_ranges_batch(cur, batch_size: int = 12, min_edge_id: int = 0) -> tuple[int, int]:
+def expand_3d_pocket_ranges_batch(
+    cur,
+    batch_size: int = 12,
+    min_edge_id: int = 0,
+    specialist_boost: bool = False,
+) -> tuple[int, int]:
     """
     Continuously hydrates 3D AlphaFold pockets and scores RangeFinder 9-property GiST intervals:
-    1. Advances `_LAST_3D_BACKFILL_ID` across elite Twilight-Zone discoveries (`twilight_score >= 0.68`),
-       fetches their AlphaFold 3D `.pdb` models, indexes 10 Å pockets into `swarm_pocket_ranges`,
-       and scores `rf_range_iou` & `rf_score` on both edge directions using register-direct `pocket_iou_8prop_raw`.
+    1. Leases a disjoint `[win_start, win_end)` ID window on `swarm_checkpoint.last_3d_backfill_id`
+       so multiple collaborative nodes never duplicate AlphaFold PDB downloads.
     2. Incrementally scores any newly discovered edges (`od.id > min_edge_id`) where both endpoints
        already have indexed 3D pockets.
     """
     global _LAST_3D_BACKFILL_ID
     pockets_added = 0
     rf_scored = 0
+    pair_cap = 8 if specialist_boost else 2
+    stride = 600 if specialist_boost else 160
+    win_start, win_end = lease_disjoint_cursor_window(
+        cur,
+        "last_3d_backfill_id",
+        stride=stride,
+        min_floor=_LAST_3D_BACKFILL_ID,
+    )
+    _LAST_3D_BACKFILL_ID = max(_LAST_3D_BACKFILL_ID, win_end)
 
     cur.execute("""
         SELECT od.id, od.bait_id, od.orphan_id, od.family_name, od.confidence_score, od.vector_distance
         FROM orphan_discoveries od
-        WHERE od.id > %s
+        WHERE od.id > %s AND od.id <= %s
           AND od.twilight_score + 0.0 >= 0.68
           AND od.rf_score IS NULL
           AND od.bait_id <> od.orphan_id
         ORDER BY od.id ASC
-        LIMIT 2;
-    """, (_LAST_3D_BACKFILL_ID,))
+        LIMIT %s;
+    """, (win_start, win_end, pair_cap))
     backfill_rows = cur.fetchall()
     if not backfill_rows and min_edge_id > _LAST_3D_BACKFILL_ID:
         _LAST_3D_BACKFILL_ID = min_edge_id
@@ -998,19 +1050,26 @@ def expand_3d_pocket_ranges_batch(cur, batch_size: int = 12, min_edge_id: int = 
     return pockets_added, rf_scored
 
 
-def expand_tpp_microprotein_knockouts_batch(cur, batch_size: int = 16, min_edge_id: int = 0) -> int:
+def expand_tpp_microprotein_knockouts_batch(
+    cur,
+    batch_size: int = 16,
+    min_edge_id: int = 0,
+    specialist_boost: bool = False,
+) -> int:
     """
     In-Silico Thermal Proteome Profiling (TPP / CETSA-MS) Microprotein Disruption Engine:
-    1. Identifies discovered edges where one interacting partner is a Microprotein Staple (15..150 aa)
-       and the other partner is a multi-domain complex subunit (>= 120 aa).
-    2. Computes 1st-Order Complex Destabilization (tm_wt_c -> tm_ko_c, delta_tm_c, 64-bit register melting
-       curves wt_curve_code/ko_curve_code, and TPCA decoherence) via `tpp_predict_microprotein_ko_shift`.
-    3. Computes 2nd-Order Allosteric Pocket Spillover via 2-level Fastscan centroids (`l2_centroid` in
-       `swarm_pocket_ranges`), finding how many downstream enzymes share the perturbed metabolite pocket cluster.
-    4. Computes 3rd-Order HSP70/HSP90/CCT Chaperone Proteostasis Sink Load and composite `cascade_impact_score`.
+    Leases a disjoint `[win_start, win_end)` ID window on `swarm_checkpoint.last_tpp_backfill_id`
+    so multiple collaborative nodes never duplicate microprotein knockout cascade evaluations.
     """
     global _LAST_TPP_BACKFILL_ID
-    scan_cursor = min(_LAST_TPP_BACKFILL_ID, max(min_edge_id - 500, 1)) if min_edge_id > 0 else _LAST_TPP_BACKFILL_ID
+    stride = max(batch_size * 16, 480) if specialist_boost else max(batch_size * 6, 160)
+    win_start, win_end = lease_disjoint_cursor_window(
+        cur,
+        "last_tpp_backfill_id",
+        stride=stride,
+        min_floor=_LAST_TPP_BACKFILL_ID,
+    )
+    _LAST_TPP_BACKFILL_ID = max(_LAST_TPP_BACKFILL_ID, win_end)
 
     cur.execute("""
         WITH candidate_pairs AS MATERIALIZED (
@@ -1036,7 +1095,7 @@ def expand_tpp_microprotein_knockouts_batch(cur, batch_size: int = 16, min_edge_
             FROM orphan_discoveries od
             JOIN proteins p1 ON p1.uniprot_id = od.bait_id
             JOIN proteins p2 ON p2.uniprot_id = od.orphan_id
-            WHERE od.id > %s
+            WHERE od.id > %s AND od.id <= %s
               AND od.bait_id <> od.orphan_id
               AND od.vector_distance <= 0.24
               AND (
@@ -1170,7 +1229,7 @@ def expand_tpp_microprotein_knockouts_batch(cur, batch_size: int = 16, min_edge_
         FROM tpp_eval te
         ON CONFLICT DO NOTHING
         RETURNING edge_id;
-    """, (_LAST_TPP_BACKFILL_ID, batch_size * 4))
+    """, (win_start, win_end, batch_size * 4))
     inserted_rows = cur.fetchall()
     if inserted_rows:
         _LAST_TPP_BACKFILL_ID = max(_LAST_TPP_BACKFILL_ID, max(int(r[0]) for r in inserted_rows))
@@ -1379,38 +1438,35 @@ def seed_unexpanded_proteome_islands(conn, target_nodes: int = 48) -> list[tuple
         return rows
 
 
-def claim_dense_frontier_batch(conn, target_nodes: int = 48) -> list[tuple]:
+def claim_dense_frontier_batch(conn, target_nodes: int = 48, node_id: str = "primary") -> list[tuple]:
     """
-    Dense Closest-First Frontier Claim Heuristic (Multi-Pass Ring Aware):
-    1. Scans the closest `Pending` edges (`ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC`)
-       using direct B-tree index scans on `idx_orphan_disc_puzzle_pending` and `idx_orphan_disc_pending`.
-    2. Sweeps any `Pending` edges whose `orphan_id` has ALREADY been expanded to the current
-       ring target (`out_degree > _MAX_OUT_DEGREE`) straight to `status = 'Explored'` so workers
-       never waste HNSW cycles re-expanding them in the same pass.
-    3. Groups genuinely unexpanded `orphan_id` nodes (`out_degree <= _MAX_OUT_DEGREE`) and ranks them by:
-       `(MIN(vector_distance) - LEAST(COUNT(*) - 1, 6) * 0.0005) ASC, MAX(confidence_score) DESC`
-       prioritizing both the closest cosine distance AND multi-parent local cluster convergence.
+    Multi-Node Lock-Free Dense Closest-First Frontier Claim Heuristic:
+    1. Scans the closest unleased `Pending` edges using direct B-tree index scans.
+    2. Atomically inserts into `swarm_node_leases` (`ON CONFLICT (orphan_id) DO NOTHING RETURNING orphan_id`)
+       so multiple collaborative nodes never expand the same fallback node.
     """
     with conn.cursor() as cur:
         cur.execute("SET LOCAL synchronous_commit = off;")
         cur.execute("""
             WITH window_pending AS (
                 (
-                    SELECT id, family_name, orphan_id, orphan_organism,
-                           GREATEST(0.0, vector_distance - 0.05)::real AS vector_distance,
-                           confidence_score
-                    FROM orphan_discoveries
-                    WHERE status = 'Pending'
-                      AND family_name LIKE 'Puzzle Retro-Feed (%%'
-                    ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
+                    SELECT od.id, od.family_name, od.orphan_id, od.orphan_organism,
+                           GREATEST(0.0, od.vector_distance - 0.05)::real AS vector_distance,
+                           od.confidence_score
+                    FROM orphan_discoveries od
+                    WHERE od.status = 'Pending'
+                      AND od.family_name LIKE 'Puzzle Retro-Feed (%%'
+                      AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
+                    ORDER BY od.vector_distance ASC, od.id ASC
                     LIMIT 36
                 )
                 UNION ALL
                 (
-                    SELECT id, family_name, orphan_id, orphan_organism, vector_distance, confidence_score
-                    FROM orphan_discoveries
-                    WHERE status = 'Pending'
-                    ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
+                    SELECT od.id, od.family_name, od.orphan_id, od.orphan_organism, od.vector_distance, od.confidence_score
+                    FROM orphan_discoveries od
+                    WHERE od.status = 'Pending'
+                      AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
+                    ORDER BY od.vector_distance ASC, od.id ASC
                     LIMIT %s
                 )
             ),
@@ -1446,13 +1502,20 @@ def claim_dense_frontier_batch(conn, target_nodes: int = 48) -> list[tuple]:
                     MAX(confidence_score) DESC NULLS LAST
                 LIMIT %s
             ),
+            won_leases AS (
+                INSERT INTO swarm_node_leases (orphan_id, node_id, pipeline_id, leased_at)
+                SELECT fc.orphan_id, %s, 'fallback', NOW()
+                FROM fresh_candidates fc
+                ON CONFLICT (orphan_id) DO NOTHING
+                RETURNING orphan_id
+            ),
             mark_exploring_ids AS (
                 SELECT t.id
-                FROM fresh_candidates fc
+                FROM won_leases wl
                 CROSS JOIN LATERAL (
                     SELECT od.id
                     FROM orphan_discoveries od
-                    WHERE od.orphan_id = fc.orphan_id
+                    WHERE od.orphan_id = wl.orphan_id
                       AND od.status IN ('Pending', 'Exploring')
                 ) t
             ),
@@ -1463,9 +1526,10 @@ def claim_dense_frontier_batch(conn, target_nodes: int = 48) -> list[tuple]:
                 WHERE od.id = m.id
                 RETURNING od.orphan_id
             )
-            SELECT orphan_id, family_name, orphan_organism, min_dist, in_degree_window
-            FROM fresh_candidates;
-        """, (max(target_nodes * 5, 160), _MAX_OUT_DEGREE, target_nodes))
+            SELECT fc.orphan_id, fc.family_name, fc.orphan_organism, fc.min_dist, fc.in_degree_window
+            FROM fresh_candidates fc
+            JOIN won_leases wl ON wl.orphan_id = fc.orphan_id;
+        """, (max(target_nodes * 5, 160), _MAX_OUT_DEGREE, target_nodes, node_id))
         rows = cur.fetchall()
         conn.commit()
         return rows
@@ -1597,6 +1661,7 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                 SET status = 'Explored'
                 WHERE orphan_id = %s AND status IN ('Pending', 'Exploring');
             """, (current_node,))
+            release_node_lease(cur, current_node)
             conn.commit()
             return (time.perf_counter() - t0) * 1000.0, inserted
         except Exception:
@@ -1606,28 +1671,44 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                 SET status = 'Pending'
                 WHERE orphan_id = %s AND status = 'Exploring';
             """, (current_node,))
+            release_node_lease(cur, current_node)
             conn.commit()
             raise
 
 
-def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
+def run_adaptive_swarm(
+    max_cycles: int = 0,
+    force_mode: str = "",
+    node_id: str = "",
+    role_aspect: str = "all_aspects",
+    assigned_pipelines: list[str] | None = None,
+    max_workers: int = 24,
+    cli_override_config: bool = False,
+):
+    hostname = socket.gethostname().split(".")[0] or "local"
+    eff_node_id = (node_id or os.getenv("SWARM_NODE_ID") or f"{hostname}-primary").strip()
+    my_pid = os.getpid()
+
     if sys.platform == "darwin":
         try:
-            subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(["caffeinate", "-i", "-w", str(my_pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
     admin_conn = psycopg.connect(DB_URI, autocommit=True)
+    ensure_swarm_policy_tables(admin_conn)
+
     with admin_conn.cursor() as cur:
-        cur.execute("SELECT pg_try_advisory_lock(28818001);")
+        # Per-node advisory lock: prevents duplicate spawns of the SAME node_id while allowing unlimited collaborative nodes!
+        cur.execute("SELECT pg_try_advisory_lock(hashtext('swarm_node:' || %s));", (eff_node_id,))
         if not cur.fetchone()[0]:
-            print("[Swarm Governor] Another swarm_discovery.py instance already holds advisory lock 28818001. Exiting duplicate instance.")
+            print(
+                f"[Swarm Fleet] Research node '{eff_node_id}' is already running! "
+                f"Pass --node-id=<unique-name> (e.g. --node-id={hostname}-2) to launch an additional collaborative node."
+            )
             admin_conn.close()
             sys.exit(0)
         ensure_swarm_indexes(cur)
         pass_ring, max_out_deg, seed_uid, bf_id = load_swarm_checkpoint(cur)
-        cur.execute("UPDATE orphan_discoveries SET status = 'Pending' WHERE status = 'Exploring';")
-        if cur.rowcount > 0:
-            print(f"[Swarm Governor] Recovered {cur.rowcount} stranded 'Exploring' nodes back to 'Pending'.")
         cur.execute("""
             SELECT COALESCE((
                 SELECT (c.reltuples * (s.most_common_freqs::text::real[])[array_position(s.most_common_vals::text::text[], 'Pending')])::bigint
@@ -1639,20 +1720,42 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
         if initial_pending == 0:
             cur.execute("SELECT 1 FROM orphan_discoveries WHERE status = 'Pending' LIMIT 1;")
             initial_pending = 1 if cur.fetchone() else 0
+
+    recovered = recover_stale_node_leases(admin_conn, eff_node_id, stale_seconds=180)
+    if recovered > 0:
+        print(f"[Swarm Fleet · {eff_node_id}] Recovered {recovered} stale/restart leases back to 'Pending'.")
+
+    node_cfg = register_or_heartbeat_research_node(
+        admin_conn,
+        node_id=eff_node_id,
+        hostname=hostname,
+        pid=my_pid,
+        role_aspect=role_aspect,
+        assigned_pipelines=assigned_pipelines,
+        max_workers=max_workers,
+        current_workers=0,
+        current_mode="BOOTING",
+        is_boot=True,
+        override_existing_config=cli_override_config,
+    )
+    active_aspect = node_cfg["role_aspect"]
+    active_pinned = node_cfg["assigned_pipelines"]
+    active_max_w = node_cfg["max_workers"]
+
     claim_conn = psycopg.connect(DB_URI)
 
     print("================================================================================")
-    print("pg_bio Dense Closest-First Swarm Governor (4W Floor -> 8W -> 12W -> 16W Hyper-Turbo)")
+    print(
+        f"pg_bio Multi-Node Collaborative Swarm · Node={eff_node_id} (PID {my_pid}) · "
+        f"Aspect={active_aspect} · Max={active_max_w}W"
+    )
     print(
         f"[Swarm Checkpoint] Pass-Ring={pass_ring} (max_out_deg={max_out_deg}) | "
-        f"Cursor={seed_uid} | 3D Backfill ID={bf_id:,} | Pending Frontier={initial_pending:,}"
+        f"Pinned={active_pinned or 'Shared Weighted Pool'} | 3D Backfill ID={bf_id:,} | Pending={initial_pending:,}"
     )
     print("================================================================================")
 
-    ensure_swarm_policy_tables(admin_conn)
-
-    # If the Pending frontier is empty on boot, pre-seed a guided substrate wave (NEVER random/alphabetical)
-    if initial_pending == 0:
+    if initial_pending == 0 and active_aspect in ("all_aspects", "pipeline_scout"):
         seeded_boot = seed_guided_substrate_fallback_nodes(claim_conn, target_nodes=16, max_out_degree=_MAX_OUT_DEGREE)
         for nd in seeded_boot[:8]:
             expand_dense_node(claim_conn, nd, neighbor_limit=12, ef_search=64)
@@ -1660,7 +1763,7 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
             cur.execute("ANALYZE orphan_discoveries;")
             cur.execute("SELECT COUNT(*) FROM orphan_discoveries WHERE status = 'Pending';")
             boot_pending = cur.fetchone()[0]
-            print(f"[Swarm Governor] Pre-seeded Guided Substrate frontier -> {boot_pending:,} Pending edges queued.")
+            print(f"[Swarm Fleet · {eff_node_id}] Pre-seeded Guided Substrate frontier -> {boot_pending:,} Pending edges queued.")
 
     cycle = 0
     total_steps = 0
@@ -1676,8 +1779,6 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
             seeded_tpp = expand_tpp_microprotein_knockouts_batch(cur, batch_size=24, min_edge_id=0)
             tot_tpp += seeded_tpp
             save_swarm_checkpoint(cur)
-            if seeded_tpp > 0:
-                print(f"[Swarm Governor] Pre-mapped {seeded_tpp:,} Microprotein Knockout TPP Cascades (Total: {tot_tpp:,}).")
         cur.execute("""
             SELECT
                 GREATEST(
@@ -1691,112 +1792,210 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
         """)
         tot_graph, tot_rf, tot_tpp, last_max_id = cur.fetchone()
 
-    # Persistent connection pool and thread pool for up to 16 parallel workers
-    worker_conns = [psycopg.connect(DB_URI) for _ in range(16)]
-    worker_pool = ThreadPoolExecutor(max_workers=16)
+    # Lazy on-demand worker connection pool with PostgreSQL max_connections headroom guardrail (up to 32W)
+    worker_conns: list = []
+    worker_pool = ThreadPoolExecutor(max_workers=32)
+
+    def _ensure_safe_worker_conns(desired_w: int) -> int:
+        with admin_conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    current_setting('max_connections')::int,
+                    (SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database())::int;
+                """
+            )
+            pg_max, pg_used = cur.fetchone()
+        other_used = max(0, int(pg_used) - len(worker_conns))
+        safe_cap = max(4, min(32, int(pg_max) - other_used - 16))
+        eff_w = max(1, min(int(desired_w), safe_cap))
+        while len(worker_conns) < eff_w:
+            try:
+                worker_conns.append(psycopg.connect(DB_URI))
+            except Exception:
+                break
+        return max(1, min(eff_w, len(worker_conns)))
 
     try:
         while True:
-            prof = resolve_governor_profile(force_mode)
-            n_workers = prof["workers"]
-            n_limit = prof["neighbor_limit"]
-            sleep_s = prof["sleep_sec"]
-            steps_mult = prof.get("steps_mult", 6)
-
-            steps_per_wave = n_workers * steps_mult
-            wave_t0 = time.perf_counter()
-            latencies = []
-            wave_edges = 0
-
-            # User-Steered Policy Allocator (Zero-Random Weighted Pipeline Scouting + Guided Fallback)
-            nodes, active_pol = claim_policy_weighted_wave_nodes(
-                claim_conn,
-                steps_per_wave=steps_per_wave,
-                max_out_degree=_MAX_OUT_DEGREE,
-                open_puzzle_scouter=retro_feed_open_puzzle_frontier_nodes,
-                dense_frontier_claimer=claim_dense_frontier_batch,
-            )
-
-            eff_cap = active_pol.get("effective_worker_cap")
-            if eff_cap == 0:
-                if last_mode != "POLICY_PAUSED_0W":
-                    print("\n[Swarm Policy] All pipelines paused & Fallback=0% -> Entering 0W Idle Sleep.")
-                    last_mode = "POLICY_PAUSED_0W"
+            # Check live node desired_state & hot-reconfigured aspect / pipelines / max_workers
+            if node_cfg.get("desired_state") == "paused":
+                if last_mode != "NODE_PAUSED_0W":
+                    print(f"\n[Swarm Fleet · {eff_node_id}] Node paused from /telemetry -> Entering 0W Idle Sleep.")
+                    last_mode = "NODE_PAUSED_0W"
+                node_cfg = register_or_heartbeat_research_node(
+                    admin_conn,
+                    node_id=eff_node_id,
+                    hostname=hostname,
+                    pid=my_pid,
+                    current_workers=0,
+                    current_mode="NODE_PAUSED_0W",
+                )
+                active_aspect = node_cfg["role_aspect"]
+                active_pinned = node_cfg["assigned_pipelines"]
+                active_max_w = node_cfg["max_workers"]
                 cycle += 1
                 if max_cycles > 0 and cycle >= max_cycles:
                     break
                 time.sleep(2.0)
                 continue
 
-            if eff_cap is not None and eff_cap > 0 and eff_cap < n_workers:
-                n_workers = max(1, int(eff_cap))
-                prof["mode"] = f"POLICY_ECO_{n_workers}W"
-                prof["reason"] = f"Active pipelines idle/paused -> Eco Fallback Cap ({n_workers}W)"
-            elif active_pol.get("solo_pipeline_id"):
-                prof["mode"] = f"SOLO_{n_workers}W"
-                prof["reason"] = f"100% Solo Focus on {active_pol['solo_pipeline_id']}"
+            prof = resolve_governor_profile(force_mode, max_node_workers=active_max_w)
+            n_workers = prof["workers"]
+            n_limit = prof["neighbor_limit"]
+            sleep_s = prof["sleep_sec"]
+            steps_mult = prof.get("steps_mult", 6)
+            wave_t0 = time.perf_counter()
+            latencies = []
+            wave_edges = 0
+            p_add = 0
+            rf_sc = 0
+            tpp_sc = 0
+            nodes = []
 
-            if prof["mode"] != last_mode:
-                print(
-                    f"\n[Swarm Governor] Regime -> {prof['mode']} | Workers={n_workers} | "
-                    f"Fanout={n_limit} | Reason: {prof['reason']}"
+            if active_aspect in ("pocket_3d_specialist", "tpp_thermo_specialist"):
+                # Specialist Node Mode: lease disjoint 3D or TPP windows without HNSW fanout overhead
+                spec_w = min(n_workers, 8)
+                prof["mode"] = f"SPEC_{'3D' if active_aspect == 'pocket_3d_specialist' else 'TPP'}_{spec_w}W"
+                if prof["mode"] != last_mode:
+                    print(f"\n[Swarm Fleet · {eff_node_id}] Specialist Regime -> {prof['mode']} ({active_aspect})")
+                    last_mode = prof["mode"]
+                with admin_conn.cursor() as cur:
+                    if active_aspect == "pocket_3d_specialist":
+                        p_add, rf_sc = expand_3d_pocket_ranges_batch(
+                            cur,
+                            batch_size=max(prof["pocket_batch"] * 2, 24),
+                            min_edge_id=last_max_id,
+                            specialist_boost=True,
+                        )
+                    else:
+                        tpp_sc = expand_tpp_microprotein_knockouts_batch(
+                            cur,
+                            batch_size=max(prof["pocket_batch"] * 3, 36),
+                            min_edge_id=last_max_id,
+                            specialist_boost=True,
+                        )
+                    cur.execute("SELECT COALESCE(MAX(id), %s) FROM orphan_discoveries;", (last_max_id,))
+                    last_max_id = cur.fetchone()[0]
+                    save_swarm_checkpoint(cur)
+                n_workers = spec_w
+                latencies = [round((time.perf_counter() - wave_t0) * 1000.0, 2)]
+                if (p_add + rf_sc + tpp_sc) == 0:
+                    time.sleep(0.5)
+            else:
+                steps_per_wave = n_workers * steps_mult
+                nodes, active_pol = claim_policy_weighted_wave_nodes(
+                    claim_conn,
+                    steps_per_wave=steps_per_wave,
+                    max_out_degree=_MAX_OUT_DEGREE,
+                    open_puzzle_scouter=retro_feed_open_puzzle_frontier_nodes,
+                    dense_frontier_claimer=claim_dense_frontier_batch,
+                    node_id=eff_node_id,
+                    assigned_pipelines=active_pinned,
                 )
-                last_mode = prof["mode"]
 
-            if not nodes:
-                cycle += 1
-                if max_cycles > 0 and cycle >= max_cycles:
-                    print(
-                        f"[Swarm Governor] Frontier empty for {cycle} cycle(s); "
-                        "nothing left to expand."
+                eff_cap = active_pol.get("effective_worker_cap")
+                if eff_cap == 0:
+                    if last_mode != "POLICY_PAUSED_0W":
+                        print(f"\n[Swarm Fleet · {eff_node_id}] Target pipelines paused & Fallback=0% -> 0W Idle Sleep.")
+                        last_mode = "POLICY_PAUSED_0W"
+                    node_cfg = register_or_heartbeat_research_node(
+                        admin_conn,
+                        node_id=eff_node_id,
+                        hostname=hostname,
+                        pid=my_pid,
+                        current_workers=0,
+                        current_mode="POLICY_PAUSED_0W",
                     )
-                    break
-                time.sleep(1.5)
-                continue
+                    active_aspect = node_cfg["role_aspect"]
+                    active_pinned = node_cfg["assigned_pipelines"]
+                    active_max_w = node_cfg["max_workers"]
+                    cycle += 1
+                    if max_cycles > 0 and cycle >= max_cycles:
+                        break
+                    time.sleep(2.0)
+                    continue
 
-            n_workers = max(1, min(n_workers, len(nodes)))
+                if eff_cap is not None and eff_cap > 0 and eff_cap < n_workers:
+                    n_workers = max(1, int(eff_cap))
+                    prof["mode"] = f"POLICY_ECO_{n_workers}W"
+                    prof["reason"] = f"Active pipelines idle/paused -> Eco Fallback Cap ({n_workers}W)"
+                elif active_pinned:
+                    prof["mode"] = f"PINNED_{n_workers}W"
+                    prof["reason"] = f"Pinned Focus on {', '.join(active_pinned[:2])}"
+                elif active_pol.get("solo_pipeline_id"):
+                    prof["mode"] = f"SOLO_{n_workers}W"
+                    prof["reason"] = f"100% Solo Focus on {active_pol['solo_pipeline_id']}"
 
-            def _run_worker_chain(w_idx):
-                local_lats = []
-                local_edges = 0
-                c = worker_conns[w_idx]
-                my_nodes = nodes[w_idx::n_workers]
-                for nd in my_nodes:
-                    lat_ms, n_ins = expand_dense_node(c, nd, neighbor_limit=n_limit, ef_search=64)
-                    local_lats.append(lat_ms)
-                    local_edges += n_ins
-                    if sleep_s > 0:
-                        time.sleep(sleep_s)
-                return local_lats, local_edges
+                if not nodes:
+                    node_cfg = register_or_heartbeat_research_node(
+                        admin_conn,
+                        node_id=eff_node_id,
+                        hostname=hostname,
+                        pid=my_pid,
+                        current_workers=0,
+                        current_mode="WAITING_FRONTIER",
+                    )
+                    active_aspect = node_cfg["role_aspect"]
+                    active_pinned = node_cfg["assigned_pipelines"]
+                    active_max_w = node_cfg["max_workers"]
+                    cycle += 1
+                    if max_cycles > 0 and cycle >= max_cycles:
+                        print(f"[Swarm Fleet · {eff_node_id}] Frontier empty for {cycle} cycle(s); nothing left to expand.")
+                        break
+                    time.sleep(1.5)
+                    continue
 
-            futures = [worker_pool.submit(_run_worker_chain, i) for i in range(n_workers)]
-            for fut in as_completed(futures):
-                l_list, e_cnt = fut.result()
-                latencies.extend(l_list)
-                wave_edges += e_cnt
+                n_workers = _ensure_safe_worker_conns(min(n_workers, len(nodes)))
 
-            # Incrementally score newly discovered 3D RangeFinder pairs, TPP Cascades, and Graduate Pipeline Discoveries
-            wave_start_max_id = last_max_id
-            with admin_conn.cursor() as cur:
-                p_add, rf_sc = expand_3d_pocket_ranges_batch(
-                    cur,
-                    batch_size=prof["pocket_batch"],
-                    min_edge_id=last_max_id
+                if prof["mode"] != last_mode:
+                    print(
+                        f"\n[Swarm Fleet · {eff_node_id}] Regime -> {prof['mode']} | Workers={n_workers} | "
+                        f"Aspect={active_aspect} | Reason: {prof['reason']}"
+                    )
+                    last_mode = prof["mode"]
+
+                def _run_worker_chain(w_idx):
+                    local_lats = []
+                    local_edges = 0
+                    c = worker_conns[w_idx]
+                    my_nodes = nodes[w_idx::n_workers]
+                    for nd in my_nodes:
+                        lat_ms, n_ins = expand_dense_node(c, nd, neighbor_limit=n_limit, ef_search=64)
+                        local_lats.append(lat_ms)
+                        local_edges += n_ins
+                        if sleep_s > 0:
+                            time.sleep(sleep_s)
+                    return local_lats, local_edges
+
+                futures = [worker_pool.submit(_run_worker_chain, i) for i in range(n_workers)]
+                for fut in as_completed(futures):
+                    l_list, e_cnt = fut.result()
+                    latencies.extend(l_list)
+                    wave_edges += e_cnt
+
+                wave_start_max_id = last_max_id
+                with admin_conn.cursor() as cur:
+                    if active_aspect == "all_aspects":
+                        p_add, rf_sc = expand_3d_pocket_ranges_batch(
+                            cur,
+                            batch_size=prof["pocket_batch"],
+                            min_edge_id=last_max_id,
+                        )
+                        tpp_sc = expand_tpp_microprotein_knockouts_batch(
+                            cur,
+                            batch_size=prof["pocket_batch"],
+                            min_edge_id=last_max_id,
+                        )
+                    cur.execute("SELECT COALESCE(MAX(id), %s) FROM orphan_discoveries;", (last_max_id,))
+                    last_max_id = cur.fetchone()[0]
+                    save_swarm_checkpoint(cur)
+                graduate_pipeline_discoveries_to_atlas(
+                    admin_conn,
+                    max_per_wave=4,
+                    min_edge_id=wave_start_max_id,
+                    explored_nodes=nodes,
                 )
-                tpp_sc = expand_tpp_microprotein_knockouts_batch(
-                    cur,
-                    batch_size=prof["pocket_batch"],
-                    min_edge_id=last_max_id
-                )
-                cur.execute("SELECT COALESCE(MAX(id), %s) FROM orphan_discoveries;", (last_max_id,))
-                last_max_id = cur.fetchone()[0]
-                save_swarm_checkpoint(cur)
-            graduate_pipeline_discoveries_to_atlas(
-                admin_conn,
-                max_per_wave=3,
-                min_edge_id=wave_start_max_id,
-                explored_nodes=nodes,
-            )
 
             wave_wall_s = max(time.perf_counter() - wave_t0, 1e-4)
             wave_steps = max(len(latencies), 1)
@@ -1812,7 +2011,8 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
             sps = round(wave_steps / wave_wall_s, 2)
             eps = round(wave_edges / wave_wall_s, 2)
             ms_per_edge = round(avg_ms / max(wave_edges / max(wave_steps, 1), 8.0), 1)
-            GOVERNOR.record_wave_metrics(wave_wall_s, wave_edges, avg_ms, wave_steps)
+            if wave_edges > 0:
+                GOVERNOR.record_wave_metrics(wave_wall_s, wave_edges, avg_ms, wave_steps)
 
             tot_graph += wave_edges
             tot_rf += rf_sc
@@ -1823,31 +2023,49 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
                     tot_rf = cur.fetchone()[0]
                     cur.execute("SELECT COUNT(*) FROM swarm_tpp_knockout_cascades;")
                     tot_tpp = cur.fetchone()[0]
+                if cycle > 0 and cycle % 20 == 0:
+                    recover_stale_node_leases(admin_conn, "__expired_only__", stale_seconds=180)
                 if cycle > 0 and cycle % 250 == 0:
                     cur.execute("ANALYZE orphan_discoveries;")
                 tot_graph = max(tot_graph, last_max_id)
                 cur.execute("""
                     INSERT INTO swarm_telemetry_log (
-                        power_mode, active_workers, hid_idle_sec, load_avg_1m,
+                        node_id, power_mode, active_workers, hid_idle_sec, load_avg_1m,
                         steps_completed, edges_discovered, pockets_3d_indexed, rf_pairs_scored,
                         tpp_cascades_mapped,
                         avg_step_ms, p95_step_ms, steps_per_sec, edges_per_sec,
                         total_graph_edges, total_3d_rf_edges, total_tpp_cascades
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """, (
-                    prof["mode"], n_workers, prof["idle_sec"], prof["load_1m"],
+                    eff_node_id, prof["mode"], n_workers, prof["idle_sec"], prof["load_1m"],
                     wave_steps, wave_edges, p_add, rf_sc,
                     tpp_sc,
                     avg_ms, p95_ms, sps, eps,
                     tot_graph, tot_rf, tot_tpp
                 ))
 
+            node_cfg = register_or_heartbeat_research_node(
+                admin_conn,
+                node_id=eff_node_id,
+                hostname=hostname,
+                pid=my_pid,
+                current_workers=n_workers,
+                current_mode=prof["mode"],
+                delta_waves=1,
+                delta_edges=wave_edges,
+                edges_per_sec=eps,
+                delta_pockets=p_add + rf_sc,
+                delta_tpp=tpp_sc,
+            )
+            active_aspect = node_cfg["role_aspect"]
+            active_pinned = node_cfg["assigned_pipelines"]
+            active_max_w = node_cfg["max_workers"]
+
             print(
-                f"[Wave #{cycle+1} | {prof['mode']} ({n_workers}W)] "
-                f"+{wave_steps} fresh nodes (+{wave_edges} dense edges, +{p_add} 3D pockets, +{rf_sc} RangeFinder, +{tpp_sc} TPP KOs) | "
-                f"Avg: {avg_ms} ms (P95: {p95_ms} ms) | {ms_per_edge} ms/edge ({eps} edges/s) | "
-                f"Graph: {tot_graph:,} edges ({tot_rf:,} 3D RF, {tot_tpp:,} TPP KOs)"
+                f"[{eff_node_id} · Wave #{cycle+1} | {prof['mode']} ({n_workers}W/{active_max_w}W)] "
+                f"+{wave_steps} nodes (+{wave_edges} edges, +{p_add} pockets, +{rf_sc} RF, +{tpp_sc} TPP) | "
+                f"Avg: {avg_ms} ms | {eps} edges/s | Graph: {tot_graph:,}"
             )
 
             # Code Change Observation & Auto-Reload Mechanism (`SwarmCodeChangeWatcher`)
@@ -1916,15 +2134,43 @@ def run_adaptive_swarm(max_cycles: int = 0, force_mode: str = ""):
 if __name__ == "__main__":
     force_arg = ""
     max_c = 0
+    cli_node_id = ""
+    cli_aspect = "all_aspects"
+    cli_pipelines: list[str] | None = None
+    cli_max_workers = 24
+    cli_override = False
+
     for arg in sys.argv[1:]:
         if arg in (
+            "IDLE_APEX_32W", "IDLE_ULTRA_24W",
             "IDLE_HYPER_16W", "IDLE_TURBO_12W", "ACTIVE_BOOST_8W", "ACTIVE_FLOOR_4W",
             "IDLE_TURBO_8W", "IDLE_RAMP_6W", "ACTIVE_USER_4W", "CONTENTION_THROTTLE_2W",
-            "NIGHT_TURBO_8W", "DAY_IDLE_6W", "DAY_ACTIVE_2W", "16W", "12W", "8W", "4W"
+            "NIGHT_TURBO_8W", "DAY_IDLE_6W", "DAY_ACTIVE_2W",
+            "32W", "24W", "16W", "12W", "8W", "4W"
         ):
             force_arg = arg
+            if arg in ("IDLE_APEX_32W", "32W"):
+                cli_max_workers = 32
+                cli_override = True
+            elif arg in ("IDLE_ULTRA_24W", "24W"):
+                cli_max_workers = 24
+                cli_override = True
         elif arg.startswith("--cycles="):
             max_c = int(arg.split("=", 1)[1])
+        elif arg.startswith("--node-id="):
+            cli_node_id = arg.split("=", 1)[1].strip()
+        elif arg.startswith("--aspect="):
+            cli_aspect = arg.split("=", 1)[1].strip()
+            cli_override = True
+        elif arg.startswith("--pipelines="):
+            raw_p = arg.split("=", 1)[1].strip()
+            cli_pipelines = [] if raw_p in ("", "pool", "shared", "all") else [
+                p.strip() for p in raw_p.split(",") if p.strip()
+            ]
+            cli_override = True
+        elif arg.startswith("--max-workers="):
+            cli_max_workers = max(4, min(int(arg.split("=", 1)[1]), 32))
+            cli_override = True
 
     # A bounded run reports a failure instead of retrying it: `--cycles=N`
     # is asked for by a caller that wants an exit code, and a missing
@@ -1933,7 +2179,15 @@ if __name__ == "__main__":
     attempts = 0
     while True:
         try:
-            run_adaptive_swarm(max_cycles=max_c, force_mode=force_arg)
+            run_adaptive_swarm(
+                max_cycles=max_c,
+                force_mode=force_arg,
+                node_id=cli_node_id,
+                role_aspect=cli_aspect,
+                assigned_pipelines=cli_pipelines,
+                max_workers=cli_max_workers,
+                cli_override_config=cli_override,
+            )
             if max_c > 0:
                 break
         except Exception as e:

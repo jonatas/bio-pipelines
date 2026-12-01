@@ -5409,6 +5409,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 <a class="tel-metric-link kpi-delta" id="kpi-gov-workers" href="#regimes-section" title="Click to jump to Power Regime Breakdown">--</a>
                 <a class="tel-metric-link kpi-sub" id="kpi-gov-idle" href="/telemetry?format=json" target="_blank" title="Click to inspect raw governor JSON telemetry">--</a>
                 <div class="kpi-quick-jumps">
+                    <a class="kpi-pill-link" style="border-color:#38bdf8;color:#7dd3fc;" href="#fleet-nodes-section">🖥️ Research Nodes</a>
                     <a class="kpi-pill-link" style="border-color:#fde047;color:#fde047;" href="#policy-allocator-section">🎛️ Policy Allocator</a>
                     <a class="kpi-pill-link" href="#live-waves-section">📈 Live Waves</a>
                     <a class="kpi-pill-link" href="#regimes-section">⚡ Regimes</a>
@@ -5446,6 +5447,43 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     <a class="kpi-pill-link" href="/discovery?limit=tpp-knockout-40">🔥 TPP Heatmap</a>
                 </div>
             </article>
+        </section>
+
+        <!-- Distributed Research Nodes & Multi-Node Collaborative Fleet -->
+        <section class="breakthrough-panel" id="fleet-nodes-section" aria-label="Distributed Research Nodes and Collaborative Fleet">
+            <div tabindex="0" role="region" aria-labelledby="fleet-nodes-caption" class="table-wrapper" style="max-block-size: min(460px, 72vh);">
+                <table class="tel-table" style="--label-2:'Research Aspect'; --label-3:'Focus Assignment'; --label-4:'Worker Power Ceiling'; --label-5:'Live Node Velocity'; --label-6:'Node Power Switch';">
+                    <caption id="fleet-nodes-caption">
+                        <div class="caption-bar">
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                <span style="font-weight:800;color:#7dd3fc;">🖥️ Distributed Research Nodes &amp; Aspect-Specialized Collaborative Fleet (4W → 32W)</span>
+                                <span id="fleet-summary-pill" style="background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;padding:2px 9px;border-radius:999px;font-size:0.72rem;font-family:ui-monospace,monospace;">Loading fleet…</span>
+                                <span id="fleet-pg-pill" style="background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.4);color:#34d399;padding:2px 9px;border-radius:999px;font-size:0.71rem;font-family:ui-monospace,monospace;">PG Pool: --</span>
+                                <span id="fleet-live-status" aria-live="polite" style="font-size:0.73rem;color:#fde047;font-weight:700;"></span>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <button type="button" class="bt-preset-btn" onclick="copySpawnNodeCmd()" title="Copy CLI command to spawn an additional aspect-specialized collaborative worker node">📋 Copy Spawn CLI (+Node)</button>
+                                <button type="button" class="bt-preset-btn" style="border-color:#94a3b8;color:#cbd5e1;" onclick="pruneOfflineNodes()" title="Remove offline nodes whose heartbeat expired (&gt;60s)">🧹 Prune Offline</button>
+                            </div>
+                        </div>
+                        <div style="margin-top:8px;padding:7px 12px;background:#070e1c;border:1px solid #1e293b;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:0.73rem;font-weight:500;color:#94a3b8;">
+                            <span>Lock-free multi-node coordination via <code>swarm_node_leases</code> (<code>ON CONFLICT DO NOTHING</code>) + disjoint 3D/TPP cursor windows — zero duplicate waves across hosts or local specialist processes.</span>
+                            <code id="fleet-cli-hint" style="background:#020617;border:1px solid #334155;color:#a5f3fc;padding:3px 8px;border-radius:5px;font-size:0.7rem;user-select:all;">uv run python base/swarm_discovery.py --node-id=specialist-2 --aspect=pipeline_scout --pipelines=kaist-colorectal-cancer-reversion --max-workers=24</code>
+                        </div>
+                    </caption>
+                    <thead>
+                        <tr>
+                            <th>Research Node &amp; Host</th>
+                            <th>Specialized Aspect</th>
+                            <th>Pipeline Assignment</th>
+                            <th>Worker Ceiling</th>
+                            <th>Live Regime &amp; Throughput</th>
+                            <th>Node State</th>
+                        </tr>
+                    </thead>
+                    <tbody id="fleet-nodes-tbody"></tbody>
+                </table>
+            </div>
         </section>
 
         <!-- User-Steered Swarm Policy & Pipeline Resource Allocator -->
@@ -7329,6 +7367,208 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             }).join('');
         }
 
+        let _FLEET_STATE = null;
+
+        function setFleetLiveStatus(msg) {
+            const el = document.getElementById('fleet-live-status');
+            if (!el) return;
+            el.textContent = msg || '';
+            if (msg) {
+                clearTimeout(setFleetLiveStatus._tmr);
+                setFleetLiveStatus._tmr = setTimeout(() => { el.textContent = ''; }, 3600);
+            }
+        }
+
+        function postFleetNodeUpdate(payload, statusMsg) {
+            setFleetLiveStatus(statusMsg || 'Updating research node…');
+            return fetch('/api/swarm_nodes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            })
+                .then(r => r.json())
+                .then(data => {
+                    _FLEET_STATE = data;
+                    renderFleetNodesTable();
+                    if (statusMsg) setFleetLiveStatus('✓ ' + statusMsg);
+                    return data;
+                })
+                .catch(() => setFleetLiveStatus('⚠️ Failed to update node'));
+        }
+
+        function onNodeAspectChange(selEl, nodeId) {
+            postFleetNodeUpdate(
+                { action: 'update_node', node_id: nodeId, role_aspect: selEl.value },
+                `${nodeId} aspect → ${selEl.value}`
+            );
+        }
+
+        function onNodePipelineAssignChange(selEl, nodeId) {
+            const val = selEl.value;
+            const assigned = (val === '__SHARED_POOL__' || !val) ? [] : [val];
+            postFleetNodeUpdate(
+                { action: 'update_node', node_id: nodeId, assigned_pipelines: assigned },
+                assigned.length ? `${nodeId} pinned → ${val}` : `${nodeId} → Shared Weighted Pool`
+            );
+        }
+
+        function onNodeMaxWorkersChange(selEl, nodeId) {
+            const mw = Number(selEl.value);
+            postFleetNodeUpdate(
+                { action: 'update_node', node_id: nodeId, max_workers: mw },
+                `${nodeId} max power → ${mw}W`
+            );
+        }
+
+        function onNodeRunSwitch(chkEl, nodeId) {
+            const ds = chkEl.checked ? 'running' : 'paused';
+            postFleetNodeUpdate(
+                { action: 'update_node', node_id: nodeId, desired_state: ds },
+                `${nodeId} → ${ds.toUpperCase()}`
+            );
+        }
+
+        function removeFleetNode(nodeId) {
+            postFleetNodeUpdate(
+                { action: 'delete_node', node_id: nodeId },
+                `Removed ${nodeId}`
+            );
+        }
+
+        function pruneOfflineNodes() {
+            postFleetNodeUpdate(
+                { action: 'prune_offline' },
+                'Pruned offline nodes'
+            );
+        }
+
+        function copySpawnNodeCmd() {
+            const hint = document.getElementById('fleet-cli-hint');
+            const cmd = hint ? hint.textContent : 'uv run python base/swarm_discovery.py --node-id=specialist-2 --aspect=pipeline_scout --max-workers=24';
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(cmd).then(() => setFleetLiveStatus('✓ Copied multi-node CLI command'));
+            } else {
+                setFleetLiveStatus('Select & copy CLI command below');
+            }
+        }
+
+        function renderFleetNodesTable() {
+            if (!_FLEET_STATE) return;
+            const f = _FLEET_STATE;
+            const nodes = f.nodes || [];
+            const sumEl = document.getElementById('fleet-summary-pill');
+            if (sumEl) {
+                sumEl.textContent =
+                    `${f.online_nodes}/${f.total_registered_nodes} Online · Σ ${f.total_cluster_workers}W Active · ${Number(f.total_cluster_edges_per_sec || 0).toLocaleString()} edges/s · ${f.active_leases} Leases`;
+            }
+            const pgEl = document.getElementById('fleet-pg-pill');
+            if (pgEl) {
+                pgEl.textContent = `PG Conns: ${f.pg_used_connections}/${f.pg_max_connections} (${f.pg_free_connections} free)`;
+                pgEl.style.color = f.pg_free_connections >= 20 ? '#34d399' : '#fbbf24';
+            }
+
+            const tbody = document.getElementById('fleet-nodes-tbody');
+            if (!tbody) return;
+            if (!nodes.length) {
+                tbody.innerHTML = `<tr><td colspan="6" style="color:#94a3b8;text-align:center;padding:14px;">No active research nodes registered yet — launch <code>uv run python base/swarm_discovery.py</code> to join the collaborative fleet.</td></tr>`;
+                return;
+            }
+
+            const aspects = f.aspects_catalog || {
+                all_aspects: { short: '🌐 Full-Stack' },
+                pipeline_scout: { short: '🎯 Pipeline Scout' },
+                pocket_3d_specialist: { short: '🔬 3D Pockets' },
+                tpp_thermo_specialist: { short: '🌡️ TPP Thermo' }
+            };
+            const pipeIds = (_POLICY_STATE && Array.isArray(_POLICY_STATE.pipelines))
+                ? _POLICY_STATE.pipelines.map(p => p.pipeline_id)
+                : ['kaist-colorectal-cancer-reversion', 'ptfe-to-bioceramic', 'pet-to-fdca', 'lignocellulose-to-vanillin', 'lipid-to-biojet'];
+
+            tbody.innerHTML = nodes.map(nd => {
+                const nid = nd.node_id;
+                const isOnline = Boolean(nd.is_online);
+                const isRunning = nd.desired_state !== 'paused';
+                const pinnedFirst = (nd.assigned_pipelines && nd.assigned_pipelines.length) ? nd.assigned_pipelines[0] : '__SHARED_POOL__';
+                const dotColor = !isOnline ? '#64748b' : (isRunning ? '#34d399' : '#fbbf24');
+                const stateTag = !isOnline ? `OFFLINE (${nd.heartbeat_age_sec}s ago)` : (isRunning ? `ONLINE · ${nd.heartbeat_age_sec}s hb` : 'PAUSED (0W)');
+                const aspectOpts = Object.keys(aspects).map(k =>
+                    `<option value="${k}" ${nd.role_aspect === k ? 'selected' : ''}>${aspects[k].short || k}</option>`
+                ).join('');
+                const extraPinned = (pinnedFirst !== '__SHARED_POOL__' && !pipeIds.includes(pinnedFirst))
+                    ? `<option value="${pinnedFirst}" selected>📌 ${pinnedFirst}</option>` : '';
+                const pipeOpts =
+                    `<option value="__SHARED_POOL__" ${pinnedFirst === '__SHARED_POOL__' ? 'selected' : ''}>⚖️ Shared Weighted Pool</option>` +
+                    extraPinned +
+                    pipeIds.map(pid =>
+                        `<option value="${pid}" ${pinnedFirst === pid ? 'selected' : ''}>📌 ${pid}</option>`
+                    ).join('');
+                const ceilVals = [4, 8, 12, 16, 24, 32];
+                const workerOpts = ceilVals.map(w => {
+                    const tag = w === 32 ? '32W Apex' : (w === 24 ? '24W Ultra' : `${w}W`);
+                    return `<option value="${w}" ${Number(nd.max_workers) === w ? 'selected' : ''}>${tag}</option>`;
+                }).join('');
+
+                return `
+                    <tr style="${!isOnline ? 'opacity:0.65;' : ''}">
+                        <th scope="row" style="min-width:210px;white-space:normal;">
+                            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                                <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dotColor};box-shadow:0 0 6px ${dotColor};"></span>
+                                <span style="font-family:ui-monospace,monospace;font-weight:800;color:#f8fafc;font-size:0.81rem;">${nid}</span>
+                            </div>
+                            <div style="font-size:0.69rem;color:#94a3b8;margin-top:2px;font-family:ui-monospace,monospace;">
+                                ${nd.hostname} · PID ${nd.pid || '--'} · ${stateTag}
+                            </div>
+                        </th>
+                        <td>
+                            <label for="nd-asp-${nid}" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">Aspect for ${nid}</label>
+                            <select id="nd-asp-${nid}" class="bt-date-input" style="padding:3px 7px;font-size:0.74rem;" onchange="onNodeAspectChange(this, '${nid}')">
+                                ${aspectOpts}
+                            </select>
+                        </td>
+                        <td>
+                            <label for="nd-pin-${nid}" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">Pipeline focus for ${nid}</label>
+                            <select id="nd-pin-${nid}" class="bt-date-input" style="padding:3px 7px;font-size:0.74rem;max-width:240px;" onchange="onNodePipelineAssignChange(this, '${nid}')">
+                                ${pipeOpts}
+                            </select>
+                        </td>
+                        <td>
+                            <label for="nd-mw-${nid}" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">Max workers for ${nid}</label>
+                            <select id="nd-mw-${nid}" class="bt-date-input" style="padding:3px 7px;font-size:0.74rem;font-family:ui-monospace,monospace;" onchange="onNodeMaxWorkersChange(this, '${nid}')">
+                                ${workerOpts}
+                            </select>
+                        </td>
+                        <td>
+                            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-family:ui-monospace,monospace;font-size:0.72rem;">
+                                <span style="color:#c084fc;font-weight:800;">${nd.current_workers}W (${nd.current_mode})</span>
+                                <span style="color:#34d399;font-weight:700;">${Number(nd.edges_per_sec || 0).toLocaleString()} e/s</span>
+                                <span style="color:#94a3b8;">${Number(nd.waves_completed || 0).toLocaleString()} waves</span>
+                                <span style="color:#38bdf8;" title="3D Pockets &amp; TPP Cascades indexed by this node">+${nd.pockets_indexed} 3D · +${nd.tpp_mapped} TPP</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <label class="pol-switch-lbl">
+                                    <input type="checkbox" switch ${isRunning ? 'checked' : ''} onchange="onNodeRunSwitch(this, '${nid}')" />
+                                    <span style="color:${isRunning ? '#34d399' : '#fbbf24'};">${isRunning ? 'Running' : 'Paused'}</span>
+                                </label>
+                                ${!isOnline ? `<button type="button" class="tel-btn" style="padding:2px 6px;font-size:0.68rem;border-color:#f43f5e;color:#fb7185;" onclick="removeFleetNode('${nid}')">✕</button>` : ''}
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function loadSwarmFleetNodes() {
+            fetch('/api/swarm_nodes')
+                .then(r => r.json())
+                .then(data => {
+                    _FLEET_STATE = data;
+                    renderFleetNodesTable();
+                })
+                .catch(() => {});
+        }
+
         function loadSwarmPolicyAllocator(forceFetch) {
             if (_POLICY_DRAGGING && !forceFetch) return;
             fetch('/api/swarm_policy')
@@ -7338,6 +7578,9 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     if (!_POLICY_DRAGGING || forceFetch) {
                         renderPolicyAllocatorTable();
                     }
+                    if (_FLEET_STATE) {
+                        renderFleetNodesTable();
+                    }
                 })
                 .catch(() => {});
         }
@@ -7345,8 +7588,10 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
         window.addEventListener('DOMContentLoaded', () => {
             loadTelemetryDashboard();
             loadSwarmPolicyAllocator(true);
+            loadSwarmFleetNodes();
             setInterval(loadTelemetryDashboard, 5000);
             setInterval(() => loadSwarmPolicyAllocator(false), 5000);
+            setInterval(loadSwarmFleetNodes, 4000);
         });
     </script>
     <script type="module">
@@ -9944,6 +10189,23 @@ def api_swarm_policy_scout():
         'scouted_count': len(rows),
         'scouted_ids': [r[0] for r in rows],
     })
+
+
+@app.route('/api/swarm_nodes', methods=['GET', 'POST'])
+def api_swarm_nodes():
+    try:
+        from base.swarm_policy import get_research_fleet_state, update_research_node_config
+    except ImportError:
+        from swarm_policy import get_research_fleet_state, update_research_node_config
+
+    if request.method == 'GET':
+        with psycopg.connect(DB_URI, autocommit=True) as conn:
+            return jsonify(get_research_fleet_state(conn))
+
+    body = request.get_json(silent=True) or {}
+    with psycopg.connect(DB_URI, autocommit=True) as conn:
+        state = update_research_node_config(conn, body)
+    return jsonify(state)
 
 
 @app.route('/api/data')

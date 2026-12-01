@@ -78,6 +78,27 @@ COMPILED_PIPELINE_DEFAULTS: list[tuple[str, str, int]] = [
 
 COMPILED_PIPELINE_IDS = {row[0] for row in COMPILED_PIPELINE_DEFAULTS}
 
+VALID_NODE_ASPECTS: dict[str, dict[str, str]] = {
+    "all_aspects": {
+        "label": "🌐 Full-Stack Node (HNSW + 3D Pockets + TPP + Graduation)",
+        "short": "Full-Stack",
+    },
+    "pipeline_scout": {
+        "label": "🚀 Pipeline Matrix Sprinter (100% HNSW + SW + Atlas Graduation)",
+        "short": "Matrix Sprinter",
+    },
+    "pocket_3d_specialist": {
+        "label": "🎯 3D RangeFinder & M-CSA Catalytic Triad Specialist",
+        "short": "3D & M-CSA",
+    },
+    "tpp_thermo_specialist": {
+        "label": "🌡️ CETSA / TPP Thermal Knockout & T_opt Specialist",
+        "short": "TPP Thermal",
+    },
+}
+
+VALID_WORKER_CEILINGS = (4, 8, 12, 16, 24, 32)
+
 _SCOUT_TAG_RE = re.compile(
     r"^Pipeline Scout \(([a-z0-9_-]+)\s*·\s*(M1_Anchor|M2_Scissor|M3_Sink|M4_Beacon)\)$",
     re.IGNORECASE,
@@ -130,6 +151,45 @@ def ensure_swarm_policy_tables(conn: psycopg.Connection, force: bool = False) ->
                     last_scouted_at TIMESTAMPTZ,
                     updated_at TIMESTAMPTZ DEFAULT NOW()
                 );
+                """
+            )
+
+        cur.execute("SELECT to_regclass('public.swarm_research_nodes');")
+        has_nodes_table = cur.fetchone()[0] is not None
+        if not has_nodes_table or force:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS swarm_research_nodes (
+                    node_id TEXT PRIMARY KEY,
+                    hostname TEXT NOT NULL,
+                    pid INTEGER,
+                    role_aspect TEXT NOT NULL DEFAULT 'all_aspects',
+                    assigned_pipelines TEXT[] NOT NULL DEFAULT '{}',
+                    max_workers INTEGER NOT NULL DEFAULT 24,
+                    desired_state TEXT NOT NULL DEFAULT 'running',
+                    current_workers INTEGER NOT NULL DEFAULT 0,
+                    current_mode TEXT NOT NULL DEFAULT 'BOOTING',
+                    waves_completed BIGINT NOT NULL DEFAULT 0,
+                    edges_discovered BIGINT NOT NULL DEFAULT 0,
+                    edges_per_sec DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                    pockets_indexed BIGINT NOT NULL DEFAULT 0,
+                    tpp_mapped BIGINT NOT NULL DEFAULT 0,
+                    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS swarm_node_leases (
+                    orphan_id TEXT PRIMARY KEY,
+                    node_id TEXT NOT NULL,
+                    pipeline_id TEXT,
+                    leased_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_swarm_node_leases_node
+                    ON swarm_node_leases (node_id);
+
+                ALTER TABLE swarm_telemetry_log
+                    ADD COLUMN IF NOT EXISTS node_id TEXT DEFAULT 'primary';
                 """
             )
 
@@ -1005,47 +1065,67 @@ def claim_policy_weighted_wave_nodes(
     max_out_degree: int = 35,
     open_puzzle_scouter=None,
     dense_frontier_claimer=None,
+    node_id: str = "primary",
+    assigned_pipelines: list[str] | None = None,
 ) -> tuple[list[tuple], dict[str, Any]]:
     """
-    Executes the 3-Tier Zero-Random Wave Allocator:
-      1. Reads user weights, pause/hide flags, solo focus, and fallback settings.
-      2. If all pipelines are paused & fallback_share_pct == 0 (`effective_worker_cap == 0`),
-         returns `([], policy)` immediately so the Governor idles at 0W.
-      3. Claims existing `Pending` nodes per active pipeline up to `wave_quota`, and if
-         any active pipeline needs more nodes, scouts fresh HNSW neighbors (leaving a +4
-         `Pending` buffer so `/?pipeline=...` always shows live `⏳ Pending` + `⚡ Exploring`
-         matrix expansions!).
+    Executes the Multi-Node Lock-Free 3-Tier Zero-Random Wave Allocator:
+      1. Reads user weights, pause/hide flags, solo focus, fallback settings, and
+         optional per-node `assigned_pipelines` pinning.
+      2. If all target pipelines are paused & fallback_share_pct == 0 (`effective_worker_cap == 0`),
+         returns `([], policy)` immediately so the node idles at 0W.
+      3. Claims existing unleased `Pending` nodes per active pipeline via atomic
+         `INSERT INTO swarm_node_leases ... ON CONFLICT (orphan_id) DO NOTHING RETURNING orphan_id`
+         so multiple collaborative nodes NEVER collide on the same `orphan_id`.
       4. Fills `fallback_wave_quota` strictly via closest HNSW frontier or Guided Substrate /
          M-CSA Fallback — NEVER random or alphabetical `uniprot_id` sweeps.
     """
     pol = get_swarm_policy_state(conn, total_wave_steps=steps_per_wave, include_frontier_counts=False)
+    pinned_list = [p.strip() for p in (assigned_pipelines or []) if p and p.strip()]
+    if pinned_list:
+        pinned_set = set(pinned_list)
+        pinned_pipes = [
+            dict(p, is_paused=False, is_hidden=False, weight=max(int(p.get("weight") or 50), 50))
+            if p["pipeline_id"] in pinned_set
+            else dict(p, is_paused=True, weight=0)
+            for p in pol["pipelines"]
+        ]
+        pol = compute_effective_policy_shares(
+            {"fallback_share_pct": 0, "fallback_max_workers": 0, "solo_pipeline_id": pinned_list[0] if len(pinned_list) == 1 else None},
+            pinned_pipes,
+            total_wave_steps=steps_per_wave,
+        )
+        pol["pinned_pipelines"] = pinned_list
+
     if pol.get("effective_worker_cap") == 0:
         return [], pol
 
-    claimed_nodes: list[tuple] = []
+    candidate_nodes: list[tuple[tuple, str]] = []
     seen_uids: set[str] = set()
     active_claimed_count = 0
 
-    # Batch-fetch currently Pending pipeline/puzzle edges in one sub-millisecond index scan
+    # Batch-fetch currently Pending & unleased pipeline/puzzle edges in one sub-millisecond index scan
     pending_by_pid: dict[str, list[tuple]] = {}
     with conn.cursor() as cur:
         cur.execute("SET LOCAL synchronous_commit = off;")
         cur.execute(
             """
             (
-                SELECT id, orphan_id, family_name, COALESCE(orphan_organism, 'Extremophile sp.'), vector_distance
-                FROM orphan_discoveries
-                WHERE status = 'Pending' AND family_name LIKE 'Pipeline Scout (%'
-                ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
-                LIMIT 240
+                SELECT od.id, od.orphan_id, od.family_name, COALESCE(od.orphan_organism, 'Extremophile sp.'), od.vector_distance
+                FROM orphan_discoveries od
+                WHERE od.status = 'Pending' AND od.family_name LIKE 'Pipeline Scout (%'
+                  AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
+                ORDER BY od.vector_distance ASC, od.id ASC
+                LIMIT 280
             )
             UNION ALL
             (
-                SELECT id, orphan_id, family_name, COALESCE(orphan_organism, 'Archaea sp.'), vector_distance
-                FROM orphan_discoveries
-                WHERE status = 'Pending' AND family_name LIKE 'Puzzle Retro-Feed (%'
-                ORDER BY orphan_discoveries.vector_distance ASC, orphan_discoveries.id ASC
-                LIMIT 240
+                SELECT od.id, od.orphan_id, od.family_name, COALESCE(od.orphan_organism, 'Archaea sp.'), od.vector_distance
+                FROM orphan_discoveries od
+                WHERE od.status = 'Pending' AND od.family_name LIKE 'Puzzle Retro-Feed (%'
+                  AND NOT EXISTS (SELECT 1 FROM swarm_node_leases snl WHERE snl.orphan_id = od.orphan_id)
+                ORDER BY od.vector_distance ASC, od.id ASC
+                LIMIT 280
             );
             """
         )
@@ -1058,7 +1138,6 @@ def claim_policy_weighted_wave_nodes(
                 continue
             pending_by_pid.setdefault(pid_key, []).append((int(edge_id), o_uid, fam, o_org, float(v_dist)))
 
-    exploring_uids_to_mark: list[str] = []
     for p in pol["pipelines"]:
         quota = int(p.get("wave_quota") or 0)
         if quota <= 0:
@@ -1073,12 +1152,9 @@ def claim_policy_weighted_wave_nodes(
             if o_uid in seen_uids:
                 continue
             seen_uids.add(o_uid)
-            claimed_nodes.append((o_uid, fam, o_org, v_dist, 1))
-            exploring_uids_to_mark.append(o_uid)
+            candidate_nodes.append(((o_uid, fam, o_org, v_dist, 1), pid))
             got_for_p += 1
-            active_claimed_count += 1
 
-        # Keep a +4 Pending surplus queued for active pipelines so /?pipeline=... displays live Pending cells
         pending_remaining = max(0, len(pending_by_pid.get(pid, [])) - got_for_p)
         if got_for_p < quota or pending_remaining < 3:
             need_claim = max(0, quota - got_for_p)
@@ -1092,39 +1168,56 @@ def claim_policy_weighted_wave_nodes(
 
             for nd in fresh:
                 if got_for_p >= quota:
-                    # Leave remaining scouted nodes as status='Pending' for matrix preview & next wave!
                     break
                 o_uid = nd[0]
                 if o_uid in seen_uids:
                     continue
                 seen_uids.add(o_uid)
-                claimed_nodes.append(nd)
-                exploring_uids_to_mark.append(o_uid)
+                candidate_nodes.append((nd, pid))
                 got_for_p += 1
-                active_claimed_count += 1
 
-    if exploring_uids_to_mark:
+    claimed_nodes: list[tuple] = []
+    if candidate_nodes:
+        req_uids = [item[0][0] for item in candidate_nodes]
+        req_pids = [item[1] for item in candidate_nodes]
         with conn.cursor() as cur:
             cur.execute("SET LOCAL synchronous_commit = off;")
             cur.execute(
                 """
-                UPDATE orphan_discoveries
-                SET status = 'Exploring'
-                WHERE orphan_id = ANY(%s)
-                  AND status = 'Pending'
-                  AND (family_name LIKE 'Pipeline Scout (%%' OR family_name LIKE 'Puzzle Retro-Feed (%%');
+                INSERT INTO swarm_node_leases (orphan_id, node_id, pipeline_id, leased_at)
+                SELECT u.uid, %s, u.pid, NOW()
+                FROM unnest(%s::text[], %s::text[]) AS u(uid, pid)
+                ON CONFLICT (orphan_id) DO NOTHING
+                RETURNING orphan_id;
                 """,
-                (exploring_uids_to_mark,),
+                (node_id, req_uids, req_pids),
             )
+            won_uids = {r[0] for r in cur.fetchall()}
+            if won_uids:
+                cur.execute(
+                    """
+                    UPDATE orphan_discoveries
+                    SET status = 'Exploring'
+                    WHERE orphan_id = ANY(%s)
+                      AND status = 'Pending'
+                      AND (family_name LIKE 'Pipeline Scout (%%' OR family_name LIKE 'Puzzle Retro-Feed (%%');
+                    """,
+                    (list(won_uids),),
+                )
         if not conn.autocommit:
             conn.commit()
+
+        for nd_tuple, _pid in candidate_nodes:
+            if nd_tuple[0] in won_uids:
+                claimed_nodes.append(nd_tuple)
+                active_claimed_count += 1
 
     # Guided Fallback Allocation (0..30% user cap — NEVER random baits)
     fb_quota = int(pol.get("fallback_wave_quota") or 0)
     if fb_quota > 0 and len(claimed_nodes) < steps_per_wave:
         want_fb = min(fb_quota, steps_per_wave - len(claimed_nodes))
         if dense_frontier_claimer is not None:
-            fb_more = dense_frontier_claimer(conn, target_nodes=want_fb)
+            fb_more = dense_frontier_claimer(conn, target_nodes=want_fb, node_id=node_id)
             for nd in fb_more:
                 if nd[0] not in seen_uids and len(claimed_nodes) < steps_per_wave:
                     seen_uids.add(nd[0])
@@ -1136,14 +1229,382 @@ def claim_policy_weighted_wave_nodes(
                 target_nodes=rem_fb,
                 max_out_degree=max_out_degree,
             )
-            for nd in guided_seeds:
-                if nd[0] not in seen_uids:
-                    seen_uids.add(nd[0])
-                    claimed_nodes.append(nd)
+            if guided_seeds:
+                g_uids = [nd[0] for nd in guided_seeds if nd[0] not in seen_uids]
+                if g_uids:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            INSERT INTO swarm_node_leases (orphan_id, node_id, pipeline_id, leased_at)
+                            SELECT u, %s, 'fallback', NOW()
+                            FROM unnest(%s::text[]) AS u
+                            ON CONFLICT (orphan_id) DO NOTHING
+                            RETURNING orphan_id;
+                            """,
+                            (node_id, g_uids),
+                        )
+                        won_fb = {r[0] for r in cur.fetchall()}
+                    if not conn.autocommit:
+                        conn.commit()
+                    for nd in guided_seeds:
+                        if nd[0] in won_fb:
+                            seen_uids.add(nd[0])
+                            claimed_nodes.append(nd)
 
     # If active pipelines produced 0 nodes (e.g. all paused or exhausted), enforce Eco Worker Cap!
-    if active_claimed_count == 0:
+    if active_claimed_count == 0 and not pinned_list:
         pol["effective_worker_cap"] = int(pol.get("fallback_max_workers") or 4) if len(claimed_nodes) > 0 else 0
 
     return claimed_nodes, pol
+
+
+def release_node_lease(cur, orphan_id: str) -> None:
+    """Releases a single protein lease from `swarm_node_leases` once explored or rolled back."""
+    cur.execute("DELETE FROM swarm_node_leases WHERE orphan_id = %s;", (orphan_id,))
+
+
+def recover_stale_node_leases(
+    conn: psycopg.Connection,
+    node_id: str,
+    stale_seconds: int = 180,
+) -> int:
+    """
+    Multi-node safe lease recovery: ONLY resets `Exploring -> Pending` for leases
+    owned by `node_id` (on restart) OR stale leases older than `stale_seconds` from
+    crashed nodes — never touching active `Exploring` items of live sibling nodes!
+    """
+    ensure_swarm_policy_tables(conn)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM swarm_node_leases
+            WHERE node_id = %s
+               OR leased_at < NOW() - (%s || ' seconds')::interval
+            RETURNING orphan_id;
+            """,
+            (node_id, int(stale_seconds)),
+        )
+        expired_uids = [r[0] for r in cur.fetchall()]
+        recovered = 0
+        if expired_uids:
+            cur.execute(
+                """
+                UPDATE orphan_discoveries
+                SET status = 'Pending'
+                WHERE orphan_id = ANY(%s)
+                  AND status = 'Exploring';
+                """,
+                (expired_uids,),
+            )
+            recovered = cur.rowcount
+    if not conn.autocommit:
+        conn.commit()
+    return recovered
+
+
+def lease_disjoint_cursor_window(
+    cur,
+    column_name: str,
+    stride: int = 120,
+    min_floor: int = 0,
+) -> tuple[int, int]:
+    """
+    Atomically leases a disjoint ID range `[win_start, win_end)` on `swarm_checkpoint`
+    (`last_3d_backfill_id` or `last_tpp_backfill_id`) so multiple 3D or TPP specialist
+    nodes process non-overlapping slices in parallel.
+    """
+    if column_name not in ("last_3d_backfill_id", "last_tpp_backfill_id"):
+        raise ValueError(f"Unsupported cursor column: {column_name}")
+    step = max(1, int(stride))
+    cur.execute(
+        f"""
+        UPDATE swarm_checkpoint
+        SET {column_name} = GREATEST(COALESCE({column_name}, 1), %s) + %s,
+            updated_at = NOW()
+        WHERE id = 1
+        RETURNING {column_name} - %s AS win_start, {column_name} AS win_end;
+        """,
+        (int(min_floor), step, step),
+    )
+    row = cur.fetchone()
+    if not row:
+        return int(min_floor), int(min_floor) + step
+    return int(row[0]), int(row[1])
+
+
+def register_or_heartbeat_research_node(
+    conn: psycopg.Connection,
+    node_id: str,
+    hostname: str,
+    pid: int,
+    role_aspect: str = "all_aspects",
+    assigned_pipelines: list[str] | None = None,
+    max_workers: int = 24,
+    current_workers: int = 0,
+    current_mode: str = "BOOTING",
+    delta_waves: int = 0,
+    delta_edges: int = 0,
+    edges_per_sec: float = 0.0,
+    delta_pockets: int = 0,
+    delta_tpp: int = 0,
+    is_boot: bool = False,
+    override_existing_config: bool = False,
+) -> dict[str, Any]:
+    """
+    Registers a research node on boot or records a wave heartbeat, returning the
+    authoritative `(role_aspect, assigned_pipelines, max_workers, desired_state)`
+    from `swarm_research_nodes` so live `/telemetry` edits hot-reconfigure the node!
+    """
+    ensure_swarm_policy_tables(conn)
+    clean_aspect = role_aspect if role_aspect in VALID_NODE_ASPECTS else "all_aspects"
+    clean_pipes = [p.strip() for p in (assigned_pipelines or []) if p and p.strip()]
+    clean_max_w = max(4, min(32, int(max_workers or 24)))
+
+    with conn.cursor() as cur:
+        if is_boot:
+            if override_existing_config:
+                cur.execute(
+                    """
+                    INSERT INTO swarm_research_nodes (
+                        node_id, hostname, pid, role_aspect, assigned_pipelines, max_workers,
+                        desired_state, current_workers, current_mode, started_at, last_heartbeat_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, 'running', %s, %s, NOW(), NOW())
+                    ON CONFLICT (node_id) DO UPDATE
+                    SET hostname = EXCLUDED.hostname,
+                        pid = EXCLUDED.pid,
+                        role_aspect = EXCLUDED.role_aspect,
+                        assigned_pipelines = EXCLUDED.assigned_pipelines,
+                        max_workers = EXCLUDED.max_workers,
+                        current_workers = EXCLUDED.current_workers,
+                        current_mode = EXCLUDED.current_mode,
+                        started_at = NOW(),
+                        last_heartbeat_at = NOW();
+                    """,
+                    (node_id, hostname, pid, clean_aspect, clean_pipes, clean_max_w, current_workers, current_mode),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO swarm_research_nodes (
+                        node_id, hostname, pid, role_aspect, assigned_pipelines, max_workers,
+                        desired_state, current_workers, current_mode, started_at, last_heartbeat_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, 'running', %s, %s, NOW(), NOW())
+                    ON CONFLICT (node_id) DO UPDATE
+                    SET hostname = EXCLUDED.hostname,
+                        pid = EXCLUDED.pid,
+                        current_workers = EXCLUDED.current_workers,
+                        current_mode = EXCLUDED.current_mode,
+                        started_at = NOW(),
+                        last_heartbeat_at = NOW();
+                    """,
+                    (node_id, hostname, pid, clean_aspect, clean_pipes, clean_max_w, current_workers, current_mode),
+                )
+        else:
+            cur.execute(
+                """
+                UPDATE swarm_research_nodes
+                SET hostname = %s,
+                    pid = %s,
+                    current_workers = %s,
+                    current_mode = %s,
+                    waves_completed = waves_completed + %s,
+                    edges_discovered = edges_discovered + %s,
+                    edges_per_sec = %s,
+                    pockets_indexed = pockets_indexed + %s,
+                    tpp_mapped = tpp_mapped + %s,
+                    last_heartbeat_at = NOW()
+                WHERE node_id = %s;
+                """,
+                (
+                    hostname,
+                    pid,
+                    int(current_workers),
+                    str(current_mode),
+                    int(delta_waves),
+                    int(delta_edges),
+                    float(edges_per_sec),
+                    int(delta_pockets),
+                    int(delta_tpp),
+                    node_id,
+                ),
+            )
+
+        cur.execute(
+            """
+            SELECT role_aspect, assigned_pipelines, max_workers, desired_state
+            FROM swarm_research_nodes
+            WHERE node_id = %s;
+            """,
+            (node_id,),
+        )
+        row = cur.fetchone()
+    if not conn.autocommit:
+        conn.commit()
+    if not row:
+        return {
+            "node_id": node_id,
+            "role_aspect": clean_aspect,
+            "assigned_pipelines": clean_pipes,
+            "max_workers": clean_max_w,
+            "desired_state": "running",
+        }
+    return {
+        "node_id": node_id,
+        "role_aspect": row[0] if row[0] in VALID_NODE_ASPECTS else "all_aspects",
+        "assigned_pipelines": list(row[1] or []),
+        "max_workers": int(row[2] or 24),
+        "desired_state": str(row[3] or "running"),
+    }
+
+
+def get_research_fleet_state(conn: psycopg.Connection) -> dict[str, Any]:
+    """
+    Returns live status of all registered research nodes (`online` if heartbeat <= 45s),
+    total cluster workers, aggregate edges/s, and PostgreSQL connection headroom.
+    """
+    ensure_swarm_policy_tables(conn)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                current_setting('max_connections')::int AS max_conns,
+                (SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database())::int AS used_conns;
+            """
+        )
+        max_conns, used_conns = cur.fetchone()
+        cur.execute(
+            """
+            SELECT
+                node_id,
+                hostname,
+                pid,
+                role_aspect,
+                assigned_pipelines,
+                max_workers,
+                desired_state,
+                current_workers,
+                current_mode,
+                waves_completed,
+                edges_discovered,
+                ROUND(edges_per_sec::numeric, 1)::float8,
+                pockets_indexed,
+                tpp_mapped,
+                EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at))::int AS age_sec,
+                last_heartbeat_at
+            FROM swarm_research_nodes
+            ORDER BY
+                (EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at)) <= 45) DESC,
+                node_id ASC;
+            """
+        )
+        rows = cur.fetchall()
+        cur.execute("SELECT COUNT(*) FROM swarm_node_leases;")
+        active_leases = int(cur.fetchone()[0] or 0)
+
+    nodes = []
+    online_count = 0
+    total_cluster_workers = 0
+    total_cluster_eps = 0.0
+    for r in rows:
+        age_s = max(0, int(r[14] or 0))
+        is_online = age_s <= 45
+        aspect_key = r[3] if r[3] in VALID_NODE_ASPECTS else "all_aspects"
+        cur_w = int(r[7] or 0) if is_online and r[6] != "paused" else 0
+        eps = float(r[11] or 0.0) if is_online and r[6] != "paused" else 0.0
+        if is_online:
+            online_count += 1
+            total_cluster_workers += cur_w
+            total_cluster_eps += eps
+        nodes.append(
+            {
+                "node_id": r[0],
+                "hostname": r[1],
+                "pid": r[2],
+                "role_aspect": aspect_key,
+                "aspect_label": VALID_NODE_ASPECTS[aspect_key]["label"],
+                "aspect_short": VALID_NODE_ASPECTS[aspect_key]["short"],
+                "assigned_pipelines": list(r[4] or []),
+                "max_workers": int(r[5] or 24),
+                "desired_state": r[6] or "running",
+                "current_workers": cur_w,
+                "current_mode": r[8] if is_online else "OFFLINE",
+                "waves_completed": int(r[9] or 0),
+                "edges_discovered": int(r[10] or 0),
+                "edges_per_sec": round(eps, 1),
+                "pockets_indexed": int(r[12] or 0),
+                "tpp_mapped": int(r[13] or 0),
+                "heartbeat_age_sec": age_s,
+                "is_online": is_online,
+                "last_heartbeat_at": r[15].isoformat() if r[15] else None,
+            }
+        )
+
+    return {
+        "online_nodes": online_count,
+        "total_registered_nodes": len(nodes),
+        "total_cluster_workers": total_cluster_workers,
+        "total_cluster_edges_per_sec": round(total_cluster_eps, 1),
+        "active_leases": active_leases,
+        "pg_max_connections": int(max_conns),
+        "pg_used_connections": int(used_conns),
+        "pg_free_connections": max(0, int(max_conns) - int(used_conns)),
+        "aspects_catalog": VALID_NODE_ASPECTS,
+        "nodes": nodes,
+    }
+
+
+def update_research_node_config(conn: psycopg.Connection, payload: dict[str, Any]) -> dict[str, Any]:
+    """
+    Mutates a research node's live configuration (`role_aspect`, `assigned_pipelines`,
+    `max_workers`, `desired_state`, or `remove_offline`) from `/telemetry`.
+    """
+    ensure_swarm_policy_tables(conn)
+    action = str(payload.get("action") or "update_node").strip().lower()
+    nid = str(payload.get("node_id") or "").strip()
+
+    with conn.cursor() as cur:
+        if action == "prune_offline":
+            cur.execute(
+                "DELETE FROM swarm_research_nodes WHERE last_heartbeat_at < NOW() - INTERVAL '60 seconds';"
+            )
+        elif action == "delete_node" and nid:
+            cur.execute("DELETE FROM swarm_research_nodes WHERE node_id = %s;", (nid,))
+            cur.execute("DELETE FROM swarm_node_leases WHERE node_id = %s;", (nid,))
+        elif nid:
+            if "role_aspect" in payload:
+                asp = str(payload["role_aspect"])
+                if asp in VALID_NODE_ASPECTS:
+                    cur.execute(
+                        "UPDATE swarm_research_nodes SET role_aspect = %s WHERE node_id = %s;",
+                        (asp, nid),
+                    )
+            if "assigned_pipelines" in payload:
+                raw_ap = payload["assigned_pipelines"]
+                if isinstance(raw_ap, str):
+                    ap_list = [x.strip() for x in raw_ap.split(",") if x.strip()]
+                elif isinstance(raw_ap, list):
+                    ap_list = [str(x).strip() for x in raw_ap if str(x).strip()]
+                else:
+                    ap_list = []
+                cur.execute(
+                    "UPDATE swarm_research_nodes SET assigned_pipelines = %s WHERE node_id = %s;",
+                    (ap_list, nid),
+                )
+            if "max_workers" in payload:
+                mw = max(4, min(32, int(payload["max_workers"])))
+                cur.execute(
+                    "UPDATE swarm_research_nodes SET max_workers = %s WHERE node_id = %s;",
+                    (mw, nid),
+                )
+            if "desired_state" in payload:
+                ds = "paused" if str(payload["desired_state"]).lower() == "paused" else "running"
+                cur.execute(
+                    "UPDATE swarm_research_nodes SET desired_state = %s WHERE node_id = %s;",
+                    (ds, nid),
+                )
+    if not conn.autocommit:
+        conn.commit()
+    return get_research_fleet_state(conn)
 
