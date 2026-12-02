@@ -911,6 +911,119 @@ def compute_system_health(conn: psycopg.Connection) -> dict[str, Any]:
             }
         )
 
+        # ------------------------------------------------------------------
+        # 10. CellGemma Virtual Cell & 3D Chimera/Trifusion Gate Coverage
+        # ------------------------------------------------------------------
+        try:
+            try:
+                from base.cellgemma_client import CELLGEMMA_CACHE_DIR, CellGemmaClient, ensure_cellgemma_tables
+            except ImportError:
+                from cellgemma_client import CELLGEMMA_CACHE_DIR, CellGemmaClient, ensure_cellgemma_tables
+            ensure_cellgemma_tables(conn)
+            prov_info = CellGemmaClient.resolve_active_provider()
+            decoders_ready = all(
+                (CELLGEMMA_CACHE_DIR / "decoders" / d / "model.safetensors").is_file()
+                for d in ("tahoe", "k562", "norman")
+            ) and (CELLGEMMA_CACHE_DIR / "kg_sentences.json").is_file()
+
+            cur.execute(
+                """
+                SELECT
+                    COUNT(DISTINCT pipeline_id) AS val_pipes,
+                    COUNT(*) FILTER (WHERE structural_gate_pass) AS pass_3d,
+                    COALESCE(AVG(composite_cellular_score), 0.0) AS avg_score
+                FROM bio_chimera_trifusion_validations;
+                """
+            )
+            cg_pipes, cg_3d_pass, cg_avg_sc = cur.fetchone()
+            cur.execute(
+                """
+                SELECT
+                    COUNT(*) AS tot_perts,
+                    COUNT(*) FILTER (WHERE inference_mode NOT LIKE '%%fallback%%') AS gpu_perts
+                FROM bio_cellgemma_perturbations;
+                """
+            )
+            tot_perts, gpu_perts = cur.fetchone()
+            cg_pipes_i = int(cg_pipes or 0)
+            cg_3d_i = int(cg_3d_pass or 0)
+            tot_perts_i = int(tot_perts or 0)
+            gpu_perts_i = int(gpu_perts or 0)
+
+            if not decoders_ready or cg_pipes_i < len(COMPILED_PIPELINE_IDS):
+                c10_st = "warning"
+                c10_sum = (
+                    f"CellGemma validated {cg_pipes_i}/{len(COMPILED_PIPELINE_IDS)} pipelines "
+                    f"(decoders_ready={decoders_ready}, provider={prov_info['provider']})"
+                )
+                c10_rem = {
+                    "action": "run_cellgemma_validation_pulse",
+                    "label": "🧬 Validate Chimera/Trifusion",
+                    "description": "Runs 3D Chimera/Trifusion + CellGemma Virtual Cell validations across all 12 compiled pipelines.",
+                }
+            elif cg_3d_i < cg_pipes_i:
+                c10_st = "attention"
+                c10_sum = f"{cg_pipes_i - cg_3d_i} pipeline(s) failed 3D 28.0Å Chimera/Trifusion compactness gate"
+                c10_rem = {
+                    "action": "run_cellgemma_validation_pulse",
+                    "label": "🧬 Re-Run Trifusion Gate",
+                    "description": "Recomputes 3-chain triangular Trifusion geometry and CellGemma cellular scores.",
+                }
+            else:
+                c10_st = "healthy"
+                c10_sum = (
+                    f"{cg_pipes_i}/{len(COMPILED_PIPELINE_IDS)} pipelines Chimera/Trifusion verified "
+                    f"(mean score {float(cg_avg_sc or 0.0):.3f}) · {tot_perts_i} cached perturbations "
+                    f"({gpu_perts_i} CUDA/API) · Provider: {prov_info['provider']}"
+                )
+                c10_rem = None
+
+            checks.append(
+                {
+                    "id": "cellgemma_virtual_cell_gate",
+                    "category": "CellGemma Gate",
+                    "title": "CellGemma Virtual Cell & 3D Chimera/Trifusion Validation",
+                    "status": c10_st,
+                    "summary": c10_sum,
+                    "metrics": {
+                        "provider": prov_info["provider"],
+                        "endpoint": prov_info["endpoint"],
+                        "decoders_ready": bool(decoders_ready),
+                        "validated_pipelines": cg_pipes_i,
+                        "structural_gate_passes": cg_3d_i,
+                        "mean_cellular_score": round(float(cg_avg_sc or 0.0), 4),
+                        "cached_perturbations": tot_perts_i,
+                        "live_gpu_perturbations": gpu_perts_i,
+                    },
+                    "details": [
+                        f"Active CellGemma API provider: {prov_info['provider']} ({prov_info['endpoint']})",
+                        f"Pure-NumPy Safetensors ExpressionDecoders (tahoe, k562, norman) + 19,881-gene KG ready: {decoders_ready}",
+                        f"Validated Chimera (M1⊕M2) vs. Trifusion (M1⊕M2⊕M3) pipelines: {cg_pipes_i}/{len(COMPILED_PIPELINE_IDS)} (3D 28.0Å gate: {cg_3d_i}/{cg_pipes_i})",
+                        f"Cached single/combinatorial perturbations: {tot_perts_i} ({gpu_perts_i} live GPU/verified, {tot_perts_i - gpu_perts_i} KG+Safetensors quota fallback)",
+                    ],
+                    "remediation": c10_rem,
+                    "deep_link": "/cellgemma",
+                }
+            )
+        except Exception as exc:
+            checks.append(
+                {
+                    "id": "cellgemma_virtual_cell_gate",
+                    "category": "CellGemma Gate",
+                    "title": "CellGemma Virtual Cell & 3D Chimera/Trifusion Validation",
+                    "status": "warning",
+                    "summary": f"CellGemma check error: {exc}",
+                    "metrics": {},
+                    "details": [str(exc)],
+                    "remediation": {
+                        "action": "run_cellgemma_validation_pulse",
+                        "label": "🧬 Validate Chimera/Trifusion",
+                        "description": "Initializes CellGemma tables and validates all 12 compiled pipelines.",
+                    },
+                    "deep_link": "/cellgemma",
+                }
+            )
+
     counts = {
         "healthy": sum(1 for c in checks if c["status"] == "healthy"),
         "attention": sum(1 for c in checks if c["status"] == "attention"),
@@ -1148,6 +1261,19 @@ def execute_health_remediation(conn: psycopg.Connection, payload: dict[str, Any]
             conn.commit()
         actions_taken.append(f"Executed 3D+TPP pulse (+{p_add} pockets, +{rf_sc} RF pairs, +{tpp_sc} TPP cascades)")
 
+    def _do_cellgemma_pulse(only_pid: str = "", refresh_fb: bool = False):
+        try:
+            from base.cellgemma_validation import fetch_cached_validations, run_all_pipeline_validations
+        except ImportError:
+            from cellgemma_validation import fetch_cached_validations, run_all_pipeline_validations
+        if not only_pid and not refresh_fb:
+            cached = fetch_cached_validations(conn=conn)
+            if len({r["pipeline_id"] for r in cached}) >= len(COMPILED_PIPELINE_IDS):
+                return
+        focus_list = [only_pid] if only_pid else None
+        rows = run_all_pipeline_validations(focus_pipelines=focus_list, conn=conn, refresh_fallback=refresh_fb)
+        actions_taken.append(f"Validated {len(rows)} pipeline(s) via CellGemma Chimera vs. Trifusion engine")
+
     if action == "prune_offline_nodes":
         _do_prune_offline()
     elif action == "fix_node_pins":
@@ -1176,6 +1302,8 @@ def execute_health_remediation(conn: psycopg.Connection, payload: dict[str, Any]
         _do_resync_puzzles(target_pid)
     elif action == "run_focused_3d_tpp_pulse":
         _do_3d_tpp_pulse()
+    elif action == "run_cellgemma_validation_pulse":
+        _do_cellgemma_pulse(target_pid, refresh_fb=True)
     elif action == "heal_all_safe":
         _do_prune_offline()
         _do_fix_node_pins()
@@ -1186,6 +1314,7 @@ def execute_health_remediation(conn: psycopg.Connection, payload: dict[str, Any]
         _do_rebalance_roles()
         _do_resync_puzzles()
         _do_sync_atlas_and_purge_drift()
+        _do_cellgemma_pulse()
     else:
         return {
             "status": "error",

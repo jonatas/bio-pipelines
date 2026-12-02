@@ -1113,6 +1113,7 @@ def run_hypothesis_evolution_cycle(
                 focus_aspect in ("all_aspects", "pipeline_scout")
                 and (not focus_set or "kaist-colorectal-cancer-reversion" in focus_set)
             )
+            want_cellgemma = focus_aspect in ("all_aspects", "pipeline_scout")
             want_puzzles = focus_aspect in ("all_aspects", "pipeline_scout")
             want_composites = focus_aspect == "all_aspects"
             want_gist_table = focus_aspect in ("all_aspects", "pocket_3d_specialist")
@@ -1142,6 +1143,29 @@ def run_hypothesis_evolution_cycle(
                 (new_max_edge_id, tot_ann, tot_hyp),
             )
             conn.commit()
+
+            cellgemma_rows = []
+            if want_cellgemma:
+                try:
+                    try:
+                        from base.cellgemma_validation import fetch_cached_validations, run_all_pipeline_validations
+                    except ImportError:
+                        from cellgemma_validation import fetch_cached_validations, run_all_pipeline_validations
+                    cached_cg = fetch_cached_validations(conn=conn)
+                    cached_pids = {r["pipeline_id"] for r in cached_cg}
+                    needed_pids = (focus_set if focus_set else set())
+                    if len(cached_pids) < 12 or (needed_pids and not needed_pids.issubset(cached_pids)):
+                        cellgemma_rows = run_all_pipeline_validations(
+                            focus_pipelines=focus_set or None,
+                            conn=conn,
+                        )
+                    else:
+                        cellgemma_rows = [
+                            r for r in cached_cg
+                            if not focus_set or r["pipeline_id"] in focus_set
+                        ]
+                except Exception:
+                    cellgemma_rows = []
 
             if not compact_mode:
                 if want_duf_table:
@@ -1337,6 +1361,33 @@ def run_hypothesis_evolution_cycle(
                             br["reversion_verdict"],
                         )
                     console.print(benein_table)
+
+                if want_cellgemma and cellgemma_rows:
+                    cg_table = Table(
+                        title=f"CellGemma Virtual Cell · 2-Domain Chimera (M1⊕M2) vs. 3-Domain Trifusion (M1⊕M2⊕M3) Gate ({len(cellgemma_rows)} in Focus)",
+                        box=box.SIMPLE_HEAVY,
+                    )
+                    cg_table.add_column("Pipeline ID", style="bold cyan")
+                    cg_table.add_column("Triad (M1·M2·M3)", style="white")
+                    cg_table.add_column("3D Flory (2Ch → 3Ch)", justify="right", style="cyan")
+                    cg_table.add_column("Synergy / Detox ΔLFC", justify="right", style="bold yellow")
+                    cg_table.add_column("Cell Score", justify="right", style="bold green")
+                    cg_table.add_column("Verdict", style="magenta")
+                    for cr in cellgemma_rows:
+                        delta_lbl = (
+                            f"Syn {cr['trifusion_synergy_gain']:+.3f}"
+                            if cr["validation_mode"] == "therapeutic_epistasis"
+                            else f"Detox {cr['stress_detox_relief']:+.3f}"
+                        )
+                        cg_table.add_row(
+                            cr["pipeline_id"],
+                            f"{cr['m1_id']}·{cr['m2_id']}·{cr['m3_id']}",
+                            f"{cr['chimera_flory_ratio']:.2f} → {cr['trifusion_flory_ratio']:.2f}",
+                            delta_lbl,
+                            f"{cr['composite_cellular_score']:.3f}",
+                            cr["cellular_gate_verdict"],
+                        )
+                    console.print(cg_table)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     if compact_mode:

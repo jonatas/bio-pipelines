@@ -399,6 +399,10 @@ class TestMultiNodeSwarmFleet(unittest.TestCase):
         self.assertNotIn("Evolving Dark-Proteome", out_p)
 
     def test_balanced_m1_m2_role_proportions_and_kaist_graduation_hygiene(self):
+        # Ensure both M1_Anchor and M2_Scissor Pending frontier queues are non-empty even when live 24W swarm drains one
+        from base.swarm_policy import scout_compiled_pipeline_frontier_nodes
+        scout_compiled_pipeline_frontier_nodes(self.conn, "kaist-colorectal-cancer-reversion", max_seeds=8, role_filter="M1_Anchor")
+        scout_compiled_pipeline_frontier_nodes(self.conn, "kaist-colorectal-cancer-reversion", max_seeds=8, role_filter="M2_Scissor")
         # 1. Pinned KAIST wave must claim BOTH M1_Anchor and M2_Scissor in balanced proportion (never 100% M1 / 0% M2)
         nodes_k, _ = claim_policy_weighted_wave_nodes(
             self.conn,
