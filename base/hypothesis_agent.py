@@ -342,16 +342,29 @@ CURATED_DISCOVERY_HYPOTHESES = [
 ]
 
 
-# Default Reaction SMILES per bio-pipeline (`Reactants >Agent> Products`) for Phase 1 & 3 `EnzRef` Role-Contrast Scoring
+# Reaction SMILES lookup resolved from PostgreSQL `bio_pipelines` with static fallback
+try:
+    from base.pipeline_registry import COMPILED_SEED_BY_ID
+except ImportError:
+    from pipeline_registry import COMPILED_SEED_BY_ID
+
 PIPELINE_REACTION_SMILES = {
-    "habanero-spicy-fuel": "CC(C)=CCCC(C)=CCCC(C)=CCCC(C)=CCOP(=O)(O)OP(=O)(O)O>[Mg+2]>CC(C)CCCC(C)CCCC(C)CCCC(C)CCO",
-    "biochar-water-remediation": "OC(=O)Cc1ccccc1Nc2c(Cl)cccc2Cl>O=O>OC(=O)C=CC=CC(=O)O",
-    "cyanide-mine-tailings": "N#CSCCc1ccc(O)c(O)c1>[Zn+2].O>NC(=O)SCCc1ccc(O)c(O)c1",
-    "desalination-brine-upcycling": "OCC1OC(Oc2ccccc2)C(O)C(O)C1O>O>OCC1OC(O)C(O)C(O)C1O",
-    "plastics-upcycling": "OC(=O)c1ccc(C(=O)OCCO)cc1>O>OC(=O)c1ccc(C(=O)O)cc1.OCCO",
-    "ptfe-to-bioceramic": "FC(F)(F)C(F)(F)C(F)(F)C(=O)O>O>FC(F)(F)C(F)(F)C(=O)O",
-    "all-pipelines": "CC(=O)NC1C(O)OC(CO)C(O)C1O>O>NC1C(O)OC(CO)C(O)C1O.CC(=O)O",
+    pid: row["reaction_smiles"]
+    for pid, row in COMPILED_SEED_BY_ID.items()
+    if row.get("reaction_smiles")
 }
+PIPELINE_REACTION_SMILES["all-pipelines"] = "CC(=O)NC1C(O)OC(CO)C(O)C1O>O>NC1C(O)OC(CO)C(O)C1O.CC(=O)O"
+
+
+def _resolve_pipeline_rxn_smiles(cur, pipeline_id: str) -> str:
+    try:
+        cur.execute("SELECT NULLIF(reaction_smiles, '') FROM bio_pipelines WHERE pipeline_id = %s;", (pipeline_id,))
+        row = cur.fetchone()
+        if row and row[0]:
+            return row[0]
+    except Exception:
+        pass
+    return PIPELINE_REACTION_SMILES.get(pipeline_id, PIPELINE_REACTION_SMILES["all-pipelines"])
 
 
 def evaluate_m3_sink_candidate_with_enzref_rk4(
@@ -937,9 +950,7 @@ def run_hypothesis_evolution_cycle(
 
                 # 2. Evaluate Phase 1 & 3 EnzRef Role-Contrast (`bio_split_reaction_roles` + `bio_enzref_kinetics`)
                 #    and feed `forward_flux_score`, `backpressure_risk`, and `c_over_cstar` into the 48-hour RK4 Cascade Digital Twin
-                rxn_smiles = h.get("rxn_smiles") or PIPELINE_REACTION_SMILES.get(
-                    h["pipeline"], PIPELINE_REACTION_SMILES["all-pipelines"]
-                )
+                rxn_smiles = h.get("rxn_smiles") or _resolve_pipeline_rxn_smiles(cur, h["pipeline"])
                 c_star_val = float(h.get("c_over_cstar", 0.45))
                 cur.execute(
                     """

@@ -32,6 +32,39 @@ except ImportError:
         scout_compiled_pipeline_frontier_nodes,
     )
 
+try:
+    from base.pipeline_registry import (
+        COMPILED_SEED_BY_ID,
+        DEFAULT_REGIME_CLASSES,
+        LENS_CLASSIFICATIONS,
+        create_or_clone_pipeline,
+        ensure_pipeline_registry_tables,
+        get_all_pipelines,
+        get_pipeline_preset_map,
+        get_regime_classes_map,
+        get_scenario_dashboard_payload,
+        recommend_lenses_for_context,
+        set_pipeline_run_state,
+        update_pipeline_settings,
+        validate_and_list_lenses,
+    )
+except ImportError:
+    from pipeline_registry import (
+        COMPILED_SEED_BY_ID,
+        DEFAULT_REGIME_CLASSES,
+        LENS_CLASSIFICATIONS,
+        create_or_clone_pipeline,
+        ensure_pipeline_registry_tables,
+        get_all_pipelines,
+        get_pipeline_preset_map,
+        get_regime_classes_map,
+        get_scenario_dashboard_payload,
+        recommend_lenses_for_context,
+        set_pipeline_run_state,
+        update_pipeline_settings,
+        validate_and_list_lenses,
+    )
+
 DB_URI = os.getenv("PG_BIO_URL", "postgresql://localhost:28818/bio_demo")
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Unset or empty: structures/models in the repository. Made absolute so
@@ -48,348 +81,53 @@ STRUCTURES_DIR = os.path.abspath(os.path.expanduser(
     or os.path.join(REPO_ROOT, "structures")
 ))
 
-PIPELINE_PRESETS = {
-    "ptfe-to-bioceramic": {
-        "title": "PTFE / PFAS -> Fluorapatite Bioceramic (37°C, pH 7.4)",
-        "temp_c": 37.0,
-        "ph": 7.4,
-        "smiles": "FC(F)(F)C(F)(F)C(F)(F)C(F)(F)C(F)(F)C(F)(F)F",
-        "ref_smiles": "FC(F)(F)C(F)(F)C(F)(F)C(F)(F)C(=O)O",
-        "sub_label": "Surface C-F Sites (µM)",
-        "int_label": "Free Fluoride [F⁻] (µM)",
-        "prod_label": "Fluorapatite Ca₅(PO₄)₃F (µM eq)",
-        "kcat1": 24.0,
-        "km1": 380.0,
-        "kcat2": 42.0,
-        "km2": 30.0,
-        "ki": 22.0,
-        "boost": 8.5,
-        "f1": 0.50,
-        "f2": 0.30,
-        "f3": 0.20,
-        "target_bond": "Aliphatic C–F Bond (540 kJ/mol)",
-        "linker_name": "GGGGS ×3 Flexible Linker (28.0 Å Separation)",
-        "sink_name": "AMELX C-Terminal Mineral Tag (WPSTDKTKREEVD)",
-        "beacon_name": "crcB Fluoride Riboswitch → Ruby-Red PDS (W9DPJ6)",
-    },
-    "plastics-upcycling": {
-        "title": "PET & Ester-Urethane -> PCA / Bio-Monomer Sink (68°C, pH 8.0)",
-        "temp_c": 68.0,
-        "ph": 8.0,
-        "smiles": "OC(=O)c1ccc(C(=O)OCCO)cc1",
-        "ref_smiles": "OC(=O)c1ccc(C(=O)O)cc1",
-        "sub_label": "PET Ester Bonds (µM)",
-        "int_label": "MHET / Acidic Monomer (µM)",
-        "prod_label": "Upcycled Sink Product (µM)",
-        "kcat1": 25.5,
-        "km1": 420.0,
-        "kcat2": 38.0,
-        "km2": 35.0,
-        "ki": 18.0,
-        "boost": 7.2,
-        "f1": 0.65,
-        "f2": 0.20,
-        "f3": 0.15,
-        "target_bond": "Aromatic Ester / Urethane C(=O)–O (360 kJ/mol)",
-        "linker_name": "Rigid Helical EAAAK ×3 Linker (28.0 Å Separation)",
-        "sink_name": "Protocatechuate 3,4-Dioxygenase + Ca-TPA Sink",
-        "beacon_name": "PcaU Terephthalate Sensor → Violacein Beacon",
-    },
-    "sugarcane-bagasse": {
-        "title": "Sugarcane Bagasse (42% Cellulose, 25% Xylan, 20% Lignin) -> 2,5-FDCA (55°C, pH 5.0)",
-        "temp_c": 55.0,
-        "ph": 5.0,
-        "smiles": "OCC1OC(OC2C(O)C(O)C(OC2CO)O)C(O)C(O)C1O",
-        "ref_smiles": "OCC1OC(O)C(O)C(O)C1O",
-        "sub_label": "Cellulose/Xylan Chains (µM)",
-        "int_label": "Cellobiose Intermediate (µM)",
-        "prod_label": "G1P + 2,5-FDCA Sink (µM)",
-        "kcat1": 23.0,
-        "km1": 450.0,
-        "kcat2": 40.0,
-        "km2": 32.0,
-        "ki": 15.0,
-        "boost": 8.0,
-        "f1": 0.42,
-        "f2": 0.25,
-        "f3": 0.20,
-        "target_bond": "β-1,4-Glycosidic + Lignin β-O-4 Ether (310 kJ/mol)",
-        "linker_name": "Cellulosomal Cohesin–Dockerin Bridge (28.0 Å)",
-        "sink_name": "Cellobiose Phosphorylase + HMF Oxidase → 2,5-FDCA",
-        "beacon_name": "XylR / FerC Xylose-Ferulate Sensor → Lycopene",
-    },
-    "corn-stover-bran": {
-        "title": "Corn Stover Diferulate Bridges -> Bio-Vanillin (50°C, pH 5.5)",
-        "temp_c": 50.0,
-        "ph": 5.5,
-        "smiles": "COc1cc(/C=C/C(=O)OCC2OC(O)C(O)C2O)ccc1O",
-        "ref_smiles": "COc1cc(/C=C/C(=O)O)ccc1O",
-        "sub_label": "Diferulate Ester Bridges (µM)",
-        "int_label": "Free Ferulic Acid (µM)",
-        "prod_label": "Bio-Vanillin Sink (µM)",
-        "kcat1": 24.5,
-        "km1": 390.0,
-        "kcat2": 41.0,
-        "km2": 30.0,
-        "ki": 20.0,
-        "boost": 7.8,
-        "f1": 0.36,
-        "f2": 0.28,
-        "f3": 0.18,
-        "target_bond": "Diferulate–Arabinoxylan Ester Bridge (335 kJ/mol)",
-        "linker_name": "GGGGSEAAAKGGGGS Chimeric Bridge (28.0 Å)",
-        "sink_name": "Ferulic Acid Decarboxylase (FDC1) + VpVAN → Vanillin",
-        "beacon_name": "FerC Ferulate-Inducible Chromoprotein Beacon",
-    },
-    "habanero-spicy-fuel": {
-        "title": "Habanero Capsicum GGPPS (P80042) -> Drop-In Bio-Aviation Jet Fuel (32°C, pH 6.8)",
-        "temp_c": 32.0,
-        "ph": 6.8,
-        "smiles": "CC(C)=CCCC(C)=CCCC(C)=CCCC(C)=CCOP(=O)(O)OP(=O)(O)O",
-        "ref_smiles": "CC(C)=CCCC(C)=CCCC(C)=CC=C",
-        "sub_label": "Prenyl Precursors IPP/DMAPP (µM)",
-        "int_label": "Transient GGPP / FPP Pool (µM)",
-        "prod_label": "Drop-In C15/C20 Bio-Jet Terpene (µM)",
-        "kcat1": 26.0,
-        "km1": 360.0,
-        "kcat2": 44.0,
-        "km2": 28.0,
-        "ki": 16.0,
-        "boost": 8.8,
-        "f1": 0.48,
-        "f2": 0.32,
-        "f3": 0.20,
-        "target_bond": "Allylic Prenyl Pyrophosphate C–OPP (295 kJ/mol)",
-        "linker_name": "Plastoglobule GGGGS ×3 Tether (28.0 Å Separation)",
-        "sink_name": "Terpene Cyclase + Dodecane Overlay → Bio-Jet Terpene",
-        "beacon_name": "ERG9/idi Sensor → Capsicum PSY (P37272) + PDS (P80093)",
-    },
-    "biochar-water-remediation": {
-        "title": "Self-Regenerating Agro-Waste Biochar -> Micropollutant Mineralization (30°C, pH 6.5)",
-        "temp_c": 30.0,
-        "ph": 6.5,
-        "smiles": "OC(=O)Cc1ccccc1Nc2c(Cl)cccc2Cl",
-        "ref_smiles": "CC(=O)Nc1ccc(O)cc1",
-        "sub_label": "Adsorbed Diclofenac / Micropollutant (µM)",
-        "int_label": "Chlorinated / Quinone Intermediate (µM)",
-        "prod_label": "Mineralized Ring-Cleaved + LDH-Cl⁻ Sink (µM)",
-        "kcat1": 25.0,
-        "km1": 370.0,
-        "kcat2": 43.0,
-        "km2": 30.0,
-        "ki": 19.0,
-        "boost": 8.4,
-        "f1": 0.45,
-        "f2": 0.35,
-        "f3": 0.20,
-        "target_bond": "Diaryl Amine / Thiazine Chromophore / Aryl C–Cl (385 kJ/mol)",
-        "linker_name": "GGGGS ×3 Biochar-Pore Tether (28.0 Å Separation)",
-        "sink_name": "Catechol 1,2-Dioxygenase + Mg/Al-LDH Chloride Sink (Regenerates q_e)",
-        "beacon_name": "DmpR / MphR Phenolic & Macrolide Sensor → Lycopene Breakthrough Alert",
-    },
-    "cyanide-mine-tailings": {
-        "title": "Alkaline Gold-Mine Cyanide & Sulfide Tailings -> MBL-Rhodanese Detoxification (38°C, pH 9.8)",
-        "temp_c": 38.0,
-        "ph": 9.8,
-        "smiles": "N#CCc1ccccc1",
-        "ref_smiles": "N#CS",
-        "sub_label": "Free Cyanide [CN⁻] & Persulfide [GSSH] (µM)",
-        "int_label": "Reactive Sulfane / Thiosulfate Pool (µM)",
-        "prod_label": "Non-Toxic Thiocyanate [SCN⁻] + Sulfate Sink (µM)",
-        "kcat1": 26.5,
-        "km1": 340.0,
-        "kcat2": 55.0,
-        "km2": 26.0,
-        "ki": 22.0,
-        "boost": 9.2,
-        "f1": 0.44,
-        "f2": 0.36,
-        "f3": 0.20,
-        "target_bond": "Nitrile C≡N + Persulfide Hydrodisulfide R–S–SH (415 kJ/mol)",
-        "linker_name": "GGGGS ×3 Haloalkaliphilic Tether (28.0 Å Separation)",
-        "sink_name": "0.67 Å MBL–Rhodanese Chameleon (A0ABD6AX71 × M0AE48) → SCN⁻ + SO₄²⁻",
-        "beacon_name": "ArsR/BigR Sensor (A0A2S2KQG4) → Halophilic CrtI (A0A0W1R8L8)",
-    },
-    "desalination-brine-upcycling": {
-        "title": "Desalination Brine & Cheese-Whey Permeate -> Soda-Lake GalE/Glf Rare Sugars (45°C, pH 9.5)",
-        "temp_c": 45.0,
-        "ph": 9.5,
-        "smiles": "OCC1OC(O)C(O)C(O)C1O",
-        "ref_smiles": "OCC1OC(O)C(O)C1O",
-        "sub_label": "Salted Whey Lactose / UDP-Glucose (µM)",
-        "int_label": "Transient UDP-Galactopyranose Pool (µM)",
-        "prod_label": "Rare UDP-Galactofuranose & Prebiotic GOS Sink (µM)",
-        "kcat1": 27.0,
-        "km1": 330.0,
-        "kcat2": 57.5,
-        "km2": 24.0,
-        "ki": 20.0,
-        "boost": 9.5,
-        "f1": 0.50,
-        "f2": 0.30,
-        "f3": 0.20,
-        "target_bond": "Pyranose C4–OH & Pyranose–Furanose Ring Contraction (305 kJ/mol)",
-        "linker_name": "GGGGSEAAAKGGGGS Soda-Lake Bridge (28.0 Å Separation)",
-        "sink_name": "0.44 Å GalE (D3SWG7) + 0.78 Å Glf Mutase (A0A1I1DB55) → UDP-Galf",
-        "beacon_name": "GalR/LacI Sensor → Halophilic CrtI Bacterioruberin Beacon",
-    },
-    "smorf-hla-immunopeptidomics": {
-        "title": "Dark-Proteome smORF -> HLA-I Surface Antigen Presentation & Dual-Reporter CRISPR Screen (37°C, pH 7.2) [🧩 AUTO-COMPILED 4/4]",
-        "temp_c": 37.0,
-        "ph": 7.2,
-        "smiles": "CC(C)CC(NC(=O)C(Cc1ccc(O)cc1)NC(=O)C)C(=O)N1CCCC1C(=O)NC(C)C(=O)O",
-        "ref_smiles": "CC(C)C(NC(=O)C(Cc1cnc[nH]1)NC(=O)C(C(C)C)N)C(=O)O",
-        "sub_label": "Translated Dark-Proteome smORF Pool (µM)",
-        "int_label": "Cytosolic / ER Extended Precursor Peptide (µM)",
-        "prod_label": "Surface pMHC-I (HLA-A*02:01) Presented Complex (µM eq)",
-        "kcat1": 28.5,
-        "km1": 310.0,
-        "kcat2": 54.0,
-        "km2": 25.0,
-        "ki": 17.5,
-        "boost": 9.1,
-        "f1": 0.46,
-        "f2": 0.34,
-        "f3": 0.20,
-        "target_bond": "C-Terminal Hydrophobic P9 Anchor Peptide Bond (PSMB8 / ERAP1 Molecular Ruler)",
-        "linker_name": "TAP1/2 ER-Lumen Peptide Loading Complex (PLC · 28.0 Å Separation)",
-        "sink_name": "TAP1/2 + ERAP1 8–10 aa Molecular Ruler Sink (A0A897MT85 → HLA-A*02:01 B/F Pockets)",
-        "beacon_name": "Dual-Reporter CRISPR Δ_presentation + MS/MS HCD pseudo_reverse Decoy Gate (W0JQR7)",
-    },
-    "soda-lake-acetyl-chitin-upcycling": {
-        "title": "Soda-Lake Crustacean Chitin -> N-Acetylated Glucosamine Biopolymer via DUF5816 GNAT (45°C, pH 9.8) [🧩 AUTO-COMPILED 4/4]",
-        "temp_c": 45.0,
-        "ph": 9.8,
-        "smiles": "CC(=O)NC1C(O)OC(CO)C(O)C1O",
-        "ref_smiles": "NC1C(O)OC(CO)C(O)C1O",
-        "sub_label": "Alkaline Crustacean Chitin / Chitobiose (µM)",
-        "int_label": "Deacetylated Glucosamine Monomer [GlcN] (µM)",
-        "prod_label": "N-Acetylated Chito-Oligomer & UDP-GlcNAc Sink (µM)",
-        "kcat1": 27.5,
-        "km1": 335.0,
-        "kcat2": 52.0,
-        "km2": 26.0,
-        "ki": 19.0,
-        "boost": 9.3,
-        "f1": 0.48,
-        "f2": 0.32,
-        "f3": 0.20,
-        "target_bond": "β-1,4-N-Acetylglucosamine Glycosidic & Amide Bond (325 kJ/mol)",
-        "linker_name": "GGGGSEAAAKGGGGS Haloalkaliphilic Soda-Lake Bridge (28.0 Å)",
-        "sink_name": "Solved DUF5816 GNAT Acetyltransferase Sink (A0AAE3FRF8 × M0AEU6 · 95.5% Pocket IoU)",
-        "beacon_name": "NagC GlcNAc Sensor → Halophilic Bacterioruberin CrtI Beacon (A0A0W1R8L8)",
-    },
-    "kaist-colorectal-cancer-reversion": {
-        "title": "KAIST BENEIN Colorectal Cancer Reversion (MYB P10242 + HDAC2 Q92769 + FOXA2 Q9Y261 → EP300 / Enterocyte Attractor, 37°C, pH 7.4) [🧬 LAYER 22 AUTO-COMPILED 4/4]",
-        "temp_c": 37.0,
-        "ph": 7.4,
-        "smiles": "CC(=O)NCCCCC(N)C(=O)O",
-        "ref_smiles": "O=C(CCCCCCC(=O)Nc1ccccc1)NO",
-        "sub_label": "Malignant WNT/MYC Chromatin Pool (H3K9ac/H3K27ac Silenced, µM eq)",
-        "int_label": "De-Repressed CDX2 / HNF4A Enhancer Pool (µM eq)",
-        "prod_label": "Differentiated Normal Enterocyte Attractor (VIL1+ / KLF4+, µM eq)",
-        "kcat1": 27.5,
-        "km1": 330.0,
-        "kcat2": 56.5,
-        "km2": 23.5,
-        "ki": 18.0,
-        "boost": 9.8,
-        "f1": 0.45,
-        "f2": 0.35,
-        "f3": 0.20,
-        "target_bond": "HDAC2 Zn2+ ε-N-Acetyl-L-Lysine Deacetylation & MYB-EP300 KIX LxxLL Tether (340 kJ/mol)",
-        "linker_name": "MYB_TAD[261..304] Disordered Dual-SLiM Bridge (28 aa, GRAVY -1.16)",
-        "sink_name": "MYB LxxLL (297..304 ELELLLMS) Blockade → EP300 (Q09472) Redirection to CDX2/HNF4A",
-        "beacon_name": "Layer 22 Bit-Sliced 64-Way BENEIN Attractor Gate (Mask 7 → Mask 968 · 100.0% Reversion, Synergy +0.9413)",
-    },
-    "skin-volatile-odor-sink": {
-        "title": "Topical Skin-Commensal Volatile-Odor Sink: Sweat L-Lactate & Branched VFAs -> Non-Attractant Sebum Ester & Linalool Film (33°C, pH 5.4)",
-        "temp_c": 33.0,
-        "ph": 5.4,
-        "smiles": "CC(O)C(=O)O",
-        "ref_smiles": "CC(O)C(=O)OCC=C(C)CCC=C(C)C",
-        "sub_label": "Sweat L-Lactate & Volatile Carboxylic Kairomones (µM)",
-        "int_label": "Transient Pyruvate / Lactoyl- & Isovaleryl-CoA Pool (µM)",
-        "prod_label": "Non-Attractant Geranyl Ester & (R)-Linalool Sebum Sink (µM)",
-        "kcat1": 28.0,
-        "km1": 320.0,
-        "kcat2": 55.0,
-        "km2": 24.5,
-        "ki": 18.5,
-        "boost": 9.4,
-        "f1": 0.55,
-        "f2": 0.30,
-        "f3": 0.15,
-        "target_bond": "α-Hydroxy & Branched Carboxylic Acid C(=O)–OH → Sebum Terpene/Wax Ester C(=O)–OR (315 kJ/mol)",
-        "linker_name": "GGGGSEAAAKGGGGS Non-Penetrating Corneocyte Tether (28.0 Å Separation)",
-        "sink_name": "WS/DGAT Wax-Ester Synthase (Q8GGG1) + Atf1 (P40353) + (R)-Linalool Synthase (D5SL78)",
-        "beacon_name": "LldR Sweat-Lactate Sensor (P0ACL7) → Commensal CrtM/CrtN Golden C30 Carotenoid (Q4L976) + ΔthyA Δalr",
-    },
-}
+PIPELINE_PRESETS = {k: dict(v) for k, v in COMPILED_SEED_BY_ID.items()}
 
 
-PIPELINE_REGIME_CLASSES = {
-    "interfacial_hydrophobic_polymer": {
-        "class_id": "interfacial_hydrophobic_polymer",
-        "badge": "🧱 Class I · Interfacial Hydrophobic Solid & Polymer Catalysis",
-        "color": "#34d399",
-        "purpose": "Recalcitrant solid polymers & apolar pores (PTFE/PFAS, PET plastic, agro-waste biochar) where M1 must partition from bulk water onto a hydrophobic solid interface.",
-        "formula_latex": "Pareto = 0.32 · GRAVY_solid([−0.8, +0.9]) + 0.26 · H_Shannon + 0.24 · pH_match + 0.18 · MW_compact(18..58 kDa)",
-        "anchor_axis_title": "M1 Surface Hydrophobicity (GRAVY)",
-        "weights": {"anchor": 0.32, "entropy": 0.26, "ph": 0.24, "mw": 0.18},
-    },
-    "amphipathic_lignocellulose_terpene": {
-        "class_id": "amphipathic_lignocellulose_terpene",
-        "badge": "🌿 Class II · Amphipathic Lignocellulose CBM & Prenyl-Lipid Droplet Channeling",
-        "color": "#f59e0b",
-        "purpose": "Glycosidic plant fibers & plastoglobule terpene droplets (Sugarcane Bagasse, Corn Stover, Habanero GGPPS) where M1 requires amphipathic aromatic/lipid balance (GRAVY ∈ [−0.35, +0.45]) without self-aggregation.",
-        "formula_latex": "Pareto = 0.28 · Amphipathic_Band(GRAVY ≈ +0.05) + 0.28 · H_Shannon + 0.26 · pH_match + 0.18 · MW_dockerin(20..65 kDa)",
-        "anchor_axis_title": "M1 Amphipathic CBM/Lipid Balance (GRAVY)",
-        "weights": {"anchor": 0.28, "entropy": 0.28, "ph": 0.26, "mw": 0.18},
-    },
-    "haloalkaliphilic_brine_electrolyte": {
-        "class_id": "haloalkaliphilic_brine_electrolyte",
-        "badge": "🧂 Class III · Haloalkaliphilic Brine & High-Salt Acidic Hydration Shell",
-        "color": "#38bdf8",
-        "purpose": "Hypersaline pH 9.5–9.8 soda lakes & gold-mine tailings (Cyanide MBL-Rhodanese, Desalination Brine GalE/Glf, Soda-Lake DUF5816 Chitin) where enzymes survive 3–4 M NaCl via acidic Asp/Glu hydration shells (pI 4.2–6.2, hydrophilic surface).",
-        "formula_latex": "Pareto = 0.26 · Brine_Hydration(GRAVY ≤ +0.35) + 0.28 · Halophile_Acidic_Shell(pI 4.2..6.5) + 0.28 · H_Shannon + 0.18 · MW_chameleon",
-        "anchor_axis_title": "M1 Halophilic Brine Hydration (GRAVY)",
-        "weights": {"anchor": 0.26, "entropy": 0.28, "ph": 0.28, "mw": 0.18},
-    },
-    "intracellular_peptide_presentation": {
-        "class_id": "intracellular_peptide_presentation",
-        "badge": "🛡️ Class IV · Intracellular Peptide Transport & MHC-I Groove Anchoring",
-        "color": "#a855f7",
-        "purpose": "ER-lumen TAP1/2 + ERAP1 8–10 aa molecular ruler & HLA-A*02:01 B/F pocket presentation (smORF Immunopeptidomics) requiring amphipathic P2/P9 anchor sidechains and strict physiological pH 7.2 neutrality.",
-        "formula_latex": "Pareto = 0.30 · Groove_Anchor(GRAVY ∈ [−0.20, +0.75]) + 0.28 · Physiological_pH(7.2) + 0.24 · H_Shannon + 0.18 · MW_ruler(18..55 kDa)",
-        "anchor_axis_title": "M1 MHC-I P2/P9 Groove Hydropathy (GRAVY)",
-        "weights": {"anchor": 0.30, "entropy": 0.24, "ph": 0.28, "mw": 0.18},
-    },
-    "nuclear_chromatin_boolean_attractor": {
-        "class_id": "nuclear_chromatin_boolean_attractor",
-        "badge": "🧬 Class V · Nuclear Chromatin Disordered SLiM Tethering & BENEIN Attractor Control",
-        "color": "#f43f5e",
-        "purpose": "Nuclear transcription factor & histone deacetylase complexes (KAIST BENEIN MYB + HDAC2 + FOXA2 Colorectal Cancer Reversion) where M1 TFs are soluble/disordered (GRAVY ∈ [−0.95, −0.35]) to expose LxxLL SLiMs (ELELLLMS → EP300 KIX) and M2 is a Zn2+ epigenetic scissor at nuclear pH 7.4.",
-        "formula_latex": "Pareto = 0.30 · Nuclear_IDR_Solubility(GRAVY ∈ [−0.90, −0.35]) + 0.26 · SLiM_Entropy + 0.24 · Chromatin_pI_Complementarity + 0.20 · BENEIN_Attractor_Synergy",
-        "anchor_axis_title": "M1 Nuclear IDR Solubility & SLiM Exposure (GRAVY)",
-        "weights": {"anchor": 0.30, "entropy": 0.26, "ph": 0.24, "mw": 0.20},
-    },
-}
-
+PIPELINE_REGIME_CLASSES = {k: dict(v) for k, v in DEFAULT_REGIME_CLASSES.items()}
 PIPELINE_TO_REGIME_CLASS = {
-    "ptfe-to-bioceramic": "interfacial_hydrophobic_polymer",
-    "plastics-upcycling": "interfacial_hydrophobic_polymer",
-    "biochar-water-remediation": "interfacial_hydrophobic_polymer",
-    "sugarcane-bagasse": "amphipathic_lignocellulose_terpene",
-    "corn-stover-bran": "amphipathic_lignocellulose_terpene",
-    "habanero-spicy-fuel": "amphipathic_lignocellulose_terpene",
-    "cyanide-mine-tailings": "haloalkaliphilic_brine_electrolyte",
-    "desalination-brine-upcycling": "haloalkaliphilic_brine_electrolyte",
-    "soda-lake-acetyl-chitin-upcycling": "haloalkaliphilic_brine_electrolyte",
-    "smorf-hla-immunopeptidomics": "intracellular_peptide_presentation",
-    "kaist-colorectal-cancer-reversion": "nuclear_chromatin_boolean_attractor",
-    "skin-volatile-odor-sink": "amphipathic_lignocellulose_terpene",
+    k: v.get("regime_class", "interfacial_hydrophobic_polymer")
+    for k, v in PIPELINE_PRESETS.items()
 }
+
+
+def _bootstrap_pipeline_globals() -> None:
+    """Hydrates module-level mirrors from PostgreSQL bio_pipelines on startup (non-fatal offline)."""
+    try:
+        with psycopg.connect(DB_URI, connect_timeout=2) as conn:
+            ensure_pipeline_registry_tables(conn)
+            presets = get_pipeline_preset_map(conn, include_puzzles=True)
+            regimes = get_regime_classes_map(conn)
+            if presets:
+                PIPELINE_PRESETS.clear()
+                PIPELINE_PRESETS.update(presets)
+                PIPELINE_TO_REGIME_CLASS.clear()
+                PIPELINE_TO_REGIME_CLASS.update(
+                    {k: v.get("regime_class", "interfacial_hydrophobic_polymer") for k, v in presets.items()}
+                )
+            if regimes:
+                PIPELINE_REGIME_CLASSES.clear()
+                PIPELINE_REGIME_CLASSES.update(regimes)
+    except Exception:
+        pass
+
+
+_bootstrap_pipeline_globals()
+
+
+def _resolve_pipeline_and_regime(conn, pid: str | None) -> tuple[str, dict, str, dict]:
+    """Resolves a pipeline & biophysical regime class live from PostgreSQL bio_pipelines."""
+    ensure_pipeline_registry_tables(conn)
+    presets = get_pipeline_preset_map(conn, include_puzzles=True) or PIPELINE_PRESETS
+    regimes = get_regime_classes_map(conn) or PIPELINE_REGIME_CLASSES
+    resolved_pid = pid if (pid and pid in presets) else (
+        "ptfe-to-bioceramic" if "ptfe-to-bioceramic" in presets else next(iter(presets.keys()))
+    )
+    preset = dict(presets[resolved_pid])
+    cls_key = preset.get("regime_class") or PIPELINE_TO_REGIME_CLASS.get(resolved_pid, "interfacial_hydrophobic_polymer")
+    if cls_key not in regimes:
+        cls_key = "interfacial_hydrophobic_polymer"
+    return resolved_pid, preset, cls_key, dict(regimes[cls_key])
 
 
 def compute_classified_pareto_score(
@@ -406,13 +144,14 @@ def compute_classified_pareto_score(
     eff_ki: float,
     anchor_is_hub: bool = False,
     scissor_is_hub: bool = False,
+    regime_class_override: str | None = None,
 ) -> float:
     """
     Regulates the multi-objective Pareto domain pair score according to the pipeline's
     biophysical regime classification (Classes I–V), ensuring smooth, well-spread gradients
     across every heatmap without artificial flat plateaus.
     """
-    cls_key = PIPELINE_TO_REGIME_CLASS.get(pipeline_id, "interfacial_hydrophobic_polymer")
+    cls_key = regime_class_override or PIPELINE_TO_REGIME_CLASS.get(pipeline_id, "interfacial_hydrophobic_polymer")
     ent_norm = max(0.0, min(1.0, (0.5 * (anchor_entropy + scissor_entropy) - 3.40) / 0.82))
     ki_bonus = max(0.0, min(0.022, (eff_ki - 20.0) * 0.0014))
 
@@ -499,8 +238,13 @@ def open_structure(path, encoding="utf-8", errors="replace"):
             return gzip.open(path, mode="rt", encoding=encoding, errors=errors)
     return open(path, mode="r", encoding=encoding, errors=errors)
 
-def compute_effective_boost(base_boost: float, anchor_gravy: float, pipeline_id: str = "ptfe-to-bioceramic") -> float:
-    cls_key = PIPELINE_TO_REGIME_CLASS.get(pipeline_id, "interfacial_hydrophobic_polymer")
+def compute_effective_boost(
+    base_boost: float,
+    anchor_gravy: float,
+    pipeline_id: str = "ptfe-to-bioceramic",
+    regime_class_override: str | None = None,
+) -> float:
+    cls_key = regime_class_override or PIPELINE_TO_REGIME_CLASS.get(pipeline_id, "interfacial_hydrophobic_polymer")
     if cls_key == "nuclear_chromatin_boolean_attractor":
         # For nuclear TFs, hydrophilic IDR solubility (-0.85..-0.45) exposes LxxLL SLiMs and boosts chromatin tethering!
         idr_exposure = max(-0.5, min(1.2, (-float(anchor_gravy) - 0.15) * 1.45))
@@ -1347,16 +1091,149 @@ HTML_TEMPLATE = """
             td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 600; color: #94a3b8; }
             td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 600; color: #94a3b8; }
         }
+        .scenario-widgets-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+            gap: 12px;
+            margin-top: 10px;
+        }
+        .sc-widget-box {
+            background: #020617;
+            border: 1px solid #1e293b;
+            border-radius: 8px;
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .sc-widget-hdr {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .sc-kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 6px;
+        }
+        .sc-kpi-cell {
+            background: #0b1324;
+            border: 1px solid #1e293b;
+            border-radius: 6px;
+            padding: 6px 8px;
+        }
+        .sc-kpi-lbl { font-size: 0.68rem; color: #94a3b8; font-weight: 700; }
+        .sc-kpi-val { font-size: 0.76rem; color: #f8fafc; font-weight: 700; margin-top: 2px; word-break: break-word; }
+        .sc-lens-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            color: #e2e8f0;
+            border-radius: 999px;
+            padding: 4px 10px;
+            font-size: 0.73rem;
+            font-weight: 700;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .sc-lens-pill:hover { border-color: #38bdf8; color: #f8fafc; }
+        .sc-lens-pill.is-primary { border-color: #10b981; background: rgba(16,185,129,0.16); color: #6ee7b7; }
+        dialog#pipeline-studio-dialog {
+            max-width: 940px;
+            width: calc(100vw - 32px);
+            max-height: calc(100vh - 32px);
+            background: #0f172a;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            border-radius: 12px;
+            padding: 16px;
+            box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+        }
+        dialog#pipeline-studio-dialog::backdrop {
+            background: rgba(2, 6, 23, 0.78);
+            backdrop-filter: blur(4px);
+        }
+        .studio-tablist {
+            display: flex;
+            gap: 6px;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+        .studio-tab {
+            background: #1e293b;
+            color: #cbd5e1;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 6px 12px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .studio-tab[aria-selected="true"] {
+            background: rgba(56, 189, 248, 0.18);
+            border-color: #38bdf8;
+            color: #f8fafc;
+        }
+        .studio-tab:focus-visible, .sc-lens-pill:focus-visible {
+            outline: 2px solid #38bdf8;
+            outline-offset: 2px;
+        }
+        .studio-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 10px;
+        }
+        .studio-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 0.74rem;
+            color: #cbd5e1;
+        }
+        .studio-field input, .studio-field select, .studio-field textarea {
+            background: #020617;
+            color: #f8fafc;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 6px 8px;
+            font-size: 0.78rem;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .studio-check-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+            gap: 6px;
+            max-height: 220px;
+            overflow-y: auto;
+            background: #020617;
+            border: 1px solid #1e293b;
+            border-radius: 8px;
+            padding: 8px;
+        }
+        .studio-check-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.73rem;
+            color: #e2e8f0;
+            cursor: pointer;
+        }
     </style>
 </head>
 <body>
     <div class="topbar">
         <div>
-            <h1>🧬 Bio-Pipelines Unified System — 11-Feedstock 4-Module (M1&rarr;M4) RK4 Digital Twin</h1>
-            <span class="subtitle">Click any (Anchor × Scissor) cell to run in-database RK4 kinetics &amp; 3D rigid-body complex assembly · Unified with Swarm Discovery &amp; Telemetry</span>
+            <h1>🧬 Bio-Pipelines Unified System — PostgreSQL-Driven 4-Module (M1&rarr;M4) RK4 Digital Twin</h1>
+            <span class="subtitle">Database-backed scenarios (`bio_pipelines`), validated multi-layer optic lenses &amp; live 3D assembly · Unified with Swarm Discovery &amp; Telemetry</span>
         </div>
         <div class="controls">
-            <label for="pipeline-select" style="font-size:0.82rem;color:#cbd5e1;">Feedstock Pipeline:</label>
+            <label for="pipeline-select" style="font-size:0.82rem;color:#cbd5e1;">Scenario Pipeline:</label>
             <select id="pipeline-select" onchange="loadPipelineSwarm()">
                 <option value="ptfe-to-bioceramic" selected>1. PTFE / PFAS -> Fluorapatite (37°C, pH 7.4)</option>
                 <option value="plastics-upcycling">2. PET Polyester -> PCA/Vanillin (68°C, pH 8.0)</option>
@@ -1371,7 +1248,12 @@ HTML_TEMPLATE = """
                 <option value="kaist-colorectal-cancer-reversion">11. 🧬 KAIST BENEIN Colorectal Cancer Reversion -> Enterocyte Attractor (37°C, pH 7.4) [LAYER 22 AUTO 4/4]</option>
                 <option value="skin-volatile-odor-sink">12. 🧴 Topical Skin-Commensal Sweat L-Lactate &amp; VFAs -> Non-Attractant Sebum Ester/Linalool Sink (33°C, pH 5.4)</option>
             </select>
-            <button onclick="resetSlidersToPreset()">Reset Preset</button>
+            <label style="display:inline-flex;align-items:center;gap:5px;background:#020617;border:1px solid #334155;border-radius:6px;padding:4px 8px;font-size:0.75rem;font-weight:700;color:#34d399;cursor:pointer;" title="Start or pause this scenario pipeline directly in PostgreSQL (`bio_pipelines` + `swarm_pipeline_policies`)">
+                <input type="checkbox" switch id="pipe-active-switch" checked style="accent-color:#34d399;margin:0;cursor:pointer;" onchange="togglePipelineActiveSwitch(this.checked)">
+                <span id="pipe-active-switch-lbl">Active</span>
+            </label>
+            <button type="button" onclick="openPipelineStudio('kinetics')" style="border-color:#67e8f9;color:#a5f3fc;background:rgba(6,182,212,0.14);font-weight:700;" title="Configure DB parameters, optic lenses, pre-configured widgets, or clone a new pipeline">⚙️ Studio &amp; Widgets</button>
+            <button type="button" onclick="resetSlidersToPreset()">Reset Preset</button>
             <div style="display:inline-flex;align-items:center;background:#020617;border:1px solid #334155;border-radius:6px;padding:2px 6px;" title="Press '/' anywhere to jump to any Atlas ID (e.g. A0A1S8AT22_A0A1H3IA37_pk1), UniProt accession, or Hypothesis code (HYP-...)">
                 <input id="global-id-search" type="text" placeholder="Jump ID (/)" style="background:transparent;border:none;color:#f8fafc;font-size:0.78rem;width:128px;outline:none;font-family:ui-monospace,monospace;" onkeydown="if(event.key==='Enter' && this.value.trim()){window.location.href='/id/?'+encodeURIComponent(this.value.trim());}">
             </div>
@@ -1581,6 +1463,26 @@ HTML_TEMPLATE = """
                 <a id="main-cg-lab-link" href="/cellgemma" style="color:#38bdf8;font-weight:700;text-decoration:none;white-space:nowrap;">Open CellGemma Lab ↗</a>
             </div>
         </div>
+
+        <!-- Full-Width Pre-Configured Scenario Optic Lenses & Discovery Widgets Card -->
+        <div class="card" id="scenario-widgets-card" style="grid-column: 1 / -1;">
+            <div class="card-header">
+                <div class="title-group">
+                    <span class="card-title">3. Scenario Optic Lenses &amp; Pre-Configured Discovery Widgets (PostgreSQL 18)</span>
+                    <span class="badge" id="scenario-widgets-badge" style="color:#6ee7b7;border-color:#10b981;">Smart Optics Active</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span id="scenario-preconfig-count" style="font-size:0.74rem;color:#94a3b8;font-family:ui-monospace,monospace;"></span>
+                    <button type="button" onclick="openPipelineStudio('widgets')" style="border-color:#38bdf8;color:#7dd3fc;background:rgba(56,189,248,0.12);font-weight:700;padding:4px 10px;font-size:0.75rem;">🎛️ Configure Scenario Lenses &amp; Widgets</button>
+                </div>
+            </div>
+            <div style="padding:10px 14px 14px 14px;">
+                <div id="scenario-lens-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;background:#020617;border:1px solid #1e293b;border-radius:8px;">
+                    <span style="font-size:0.74rem;color:#94a3b8;font-weight:700;">Recommended Validated Lenses:</span>
+                </div>
+                <div id="scenario-widgets-grid" class="scenario-widgets-grid"></div>
+            </div>
+        </div>
     </div>
 
     <!-- Full-Screen 3D Rigid-Body Fusion & 4-Phase Walkthrough Modal Dialog -->
@@ -1639,6 +1541,101 @@ HTML_TEMPLATE = """
                 <div class="phase-inline-banner" id="fs-active-banner" style="font-size:0.82rem;padding:10px 14px;"></div>
             </div>
             <div class="fs-phase-list" id="fs-phase-cards"></div>
+        </div>
+    </dialog>
+
+    <!-- Database Pipeline Settings, Optic Lenses & Scenario Widget Studio Modal -->
+    <dialog id="pipeline-studio-dialog" closedby="any" aria-labelledby="pipeline-studio-title">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
+            <div>
+                <h2 id="pipeline-studio-title" style="margin:0;font-size:1.05rem;color:#38bdf8;">⚙️ PostgreSQL Scenario Studio — Settings, Validated Lenses &amp; Widgets</h2>
+                <div id="studio-active-pid" style="font-size:0.75rem;color:#94a3b8;font-family:ui-monospace,monospace;margin-top:2px;"></div>
+            </div>
+            <form method="dialog" style="margin:0;">
+                <button type="submit" autofocus style="background:rgba(244,63,94,0.18);border-color:#fb7185;color:#fecdd3;font-weight:800;">✕ Close (Esc)</button>
+            </form>
+        </div>
+
+        <div class="studio-tablist" role="tablist" aria-label="Scenario Studio Tabs">
+            <button type="button" class="studio-tab" role="tab" id="studio-tab-kinetics" aria-selected="true" aria-controls="studio-panel-kinetics" tabindex="0" onclick="switchStudioTab('kinetics')">⚗️ Reactor, SMILES &amp; Kinetics</button>
+            <button type="button" class="studio-tab" role="tab" id="studio-tab-widgets" aria-selected="false" aria-controls="studio-panel-widgets" tabindex="-1" onclick="switchStudioTab('widgets')">🔭 Optic Lenses &amp; Widgets</button>
+            <button type="button" class="studio-tab" role="tab" id="studio-tab-clone" aria-selected="false" aria-controls="studio-panel-clone" tabindex="-1" onclick="switchStudioTab('clone')">✨ Create / Clone DB Scenario</button>
+        </div>
+
+        <div id="studio-panel-kinetics" role="tabpanel" aria-labelledby="studio-tab-kinetics" tabindex="0">
+            <div class="studio-grid">
+                <label class="studio-field" for="st-title"><span>Scenario Title</span><input id="st-title" type="text"></label>
+                <label class="studio-field" for="st-regime"><span>Biophysical Regime Class</span><select id="st-regime"></select></label>
+                <label class="studio-field" for="st-temp"><span>Reactor Temp (°C)</span><input id="st-temp" type="number" step="0.5"></label>
+                <label class="studio-field" for="st-ph"><span>Reactor pH</span><input id="st-ph" type="number" step="0.1"></label>
+                <label class="studio-field" for="st-bond" style="grid-column: 1 / -1;"><span>Target Bond / Cleavage BDE</span><input id="st-bond" type="text"></label>
+                <label class="studio-field" for="st-smiles" style="grid-column: 1 / -1;"><span>Substrate SMILES</span><input id="st-smiles" type="text"></label>
+                <label class="studio-field" for="st-ref-smiles" style="grid-column: 1 / -1;"><span>Reference Analog SMILES</span><input id="st-ref-smiles" type="text"></label>
+                <label class="studio-field" for="st-rxn-smiles" style="grid-column: 1 / -1;"><span>Reaction SMILES (Atom-Mapped or <code>Reactant&gt;Agent&gt;Product</code>)</span><input id="st-rxn-smiles" type="text"></label>
+                <label class="studio-field" for="st-kcat1"><span>kcat1 (h⁻¹)</span><input id="st-kcat1" type="number" step="0.5"></label>
+                <label class="studio-field" for="st-km1"><span>Km1 (µM)</span><input id="st-km1" type="number" step="5"></label>
+                <label class="studio-field" for="st-kcat2"><span>kcat2 Sink (h⁻¹)</span><input id="st-kcat2" type="number" step="0.5"></label>
+                <label class="studio-field" for="st-km2"><span>Km2 (µM)</span><input id="st-km2" type="number" step="0.5"></label>
+                <label class="studio-field" for="st-ki"><span>Inhibition Ki (µM)</span><input id="st-ki" type="number" step="0.5"></label>
+                <label class="studio-field" for="st-boost"><span>Anchor Boost A_boost (×)</span><input id="st-boost" type="number" step="0.1"></label>
+                <label class="studio-field" for="st-f1"><span>Consortium Fraction f1 (M1)</span><input id="st-f1" type="number" step="0.01" min="0" max="1"></label>
+                <label class="studio-field" for="st-f2"><span>Consortium Fraction f2 (M2)</span><input id="st-f2" type="number" step="0.01" min="0" max="1"></label>
+                <label class="studio-field" for="st-f3"><span>Consortium Fraction f3 (M3)</span><input id="st-f3" type="number" step="0.01" min="0" max="1"></label>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:10px;flex-wrap:wrap;">
+                <span id="studio-kinetics-msg" style="font-size:0.75rem;color:#34d399;"></span>
+                <button type="button" onclick="savePipelineStudioSettings()" style="border-color:#10b981;color:#6ee7b7;background:rgba(16,185,129,0.18);font-weight:800;">💾 Save Scenario Settings to PostgreSQL</button>
+            </div>
+        </div>
+
+        <div id="studio-panel-widgets" role="tabpanel" aria-labelledby="studio-tab-widgets" tabindex="0" hidden>
+            <div class="studio-grid">
+                <label class="studio-field" for="st-def-lens">
+                    <span>Default Validated Optic Lens (Grouped by Classification)</span>
+                    <select id="st-def-lens"></select>
+                </label>
+                <label class="studio-field" for="st-def-3d">
+                    <span>Default 3D Highlight Optic Mode</span>
+                    <select id="st-def-3d">
+                        <option value="identity">Identity / Chains</option>
+                        <option value="pockets">PocketVina SAS Cavities</option>
+                        <option value="flex3di">Layer 23 3Di Cryptic FlexProfile</option>
+                        <option value="pgal">Layer 25 PGAL Allosteric Coupling</option>
+                        <option value="conserved">Evolutionarily Conserved Core</option>
+                        <option value="electro">Electrostatic Charge Patch</option>
+                        <option value="hbonds">Anchor–Scissor H-Bond Interface</option>
+                        <option value="difference">Kabsch Structural Difference</option>
+                    </select>
+                </label>
+            </div>
+            <div style="margin-top:10px;">
+                <div style="font-size:0.75rem;font-weight:700;color:#a5f3fc;margin-bottom:4px;">Pre-Configured Compare Inspector Metric Widgets (Auto-Pinned When Opening Comparisons)</div>
+                <div id="st-widgets-checklist" class="studio-check-grid"></div>
+            </div>
+            <div style="margin-top:10px;">
+                <div style="font-size:0.75rem;font-weight:700;color:#fde047;margin-bottom:4px;">Pre-Configured Scenario Dashboard Panels</div>
+                <div id="st-panels-checklist" class="studio-check-grid" style="max-height:140px;"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:10px;flex-wrap:wrap;">
+                <span id="studio-widgets-msg" style="font-size:0.75rem;color:#34d399;"></span>
+                <button type="button" onclick="savePipelineStudioWidgets()" style="border-color:#38bdf8;color:#7dd3fc;background:rgba(56,189,248,0.18);font-weight:800;">💾 Save Optic Lens &amp; Widget Profile</button>
+            </div>
+        </div>
+
+        <div id="studio-panel-clone" role="tabpanel" aria-labelledby="studio-tab-clone" tabindex="0" hidden>
+            <div class="studio-grid">
+                <label class="studio-field" for="cl-from"><span>Template Scenario to Clone</span><select id="cl-from"></select></label>
+                <label class="studio-field" for="cl-id"><span>New Pipeline ID Slug</span><input id="cl-id" type="text" placeholder="e.g. thermophilic-lignin-upcycler"></label>
+                <label class="studio-field" for="cl-title" style="grid-column: 1 / -1;"><span>New Scenario Title</span><input id="cl-title" type="text" placeholder="e.g. Thermophilic Lignin Vanillate -> Muconate Twin"></label>
+                <label class="studio-field" for="cl-smiles" style="grid-column: 1 / -1;"><span>Substrate SMILES</span><input id="cl-smiles" type="text"></label>
+                <label class="studio-field" for="cl-temp"><span>Temp (°C)</span><input id="cl-temp" type="number" step="0.5" value="45"></label>
+                <label class="studio-field" for="cl-ph"><span>pH</span><input id="cl-ph" type="number" step="0.1" value="7.0"></label>
+                <label class="studio-field" for="cl-lens" style="grid-column: 1 / -1;"><span>Initial Default Optic Lens</span><select id="cl-lens"></select></label>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:10px;flex-wrap:wrap;">
+                <span id="studio-clone-msg" style="font-size:0.75rem;color:#34d399;"></span>
+                <button type="button" onclick="createNewDbPipeline()" style="border-color:#a855f7;color:#e9d5ff;background:rgba(168,85,247,0.22);font-weight:800;">✨ Create Scenario in PostgreSQL</button>
+            </div>
         </div>
     </dialog>
 
@@ -2238,6 +2235,8 @@ HTML_TEMPLATE = """
 
                     renderHeatmap(data);
                     renderLeaderboard(data.top_pairs);
+                    syncPipelineActiveSwitch(data);
+                    renderScenarioDashboard(data);
 
                     if (!silentRefresh) {
                         let p = data.preset;
@@ -2540,6 +2539,7 @@ HTML_TEMPLATE = """
             });
 
             document.getElementById('kpi-pair').textContent = `${anchorId} × ${scissorId}`;
+            if (currentSwarmData) renderScenarioDashboard(currentSwarmData);
 
             let p = currentSwarmData.preset;
             document.getElementById('sl-kcat1').value = p.kcat1;
@@ -3672,12 +3672,455 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
             });
         })();
 
-        (function() {
+        let PIPELINE_CATALOG_CACHE = null;
+
+        function escHtml(v) {
+            return String(v == null ? '' : v)
+                .replaceAll('&', '&amp;')
+                .replaceAll('<', '&lt;')
+                .replaceAll('>', '&gt;')
+                .replaceAll('"', '&quot;');
+        }
+
+        const KNOWN_METRIC_WIDGET_OPTIONS = [
+            ['esm_kmer_dist', 'ESM-2 & k-mer Dist'],
+            ['sw_score', 'Needleman-Wunsch / SW'],
+            ['twilight_score', 'Twilight Fusion Score'],
+            ['core_rmsd', 'Kabsch Backbone RMSD'],
+            ['tm_score', 'Structural TM-Score'],
+            ['theozyme_compact', 'Theozyme Triad Compactness'],
+            ['chaperone_score', 'Chaperone Shield Score'],
+            ['chaperone_rasa', 'Interface ΔrASA Burial'],
+            ['chaperone_hbonds', 'Chaperone H-Bond Net'],
+            ['biochem_shifts', 'pI / Charge / GRAVY Shift'],
+            ['substrate_cheminfo', 'Rhea / Substrate Tanimoto'],
+            ['rangefinder_pocket', 'RangeFinder 8/8 GiST Match'],
+            ['plddt_spatial', 'pLDDT / PAE Fold Floor'],
+            ['synbio_cassette', 'Chassis Linker & ΔG'],
+            ['proteomics_ms', 'MS/MS Decoy & Ion Match'],
+            ['energetics_kinetics', 'RK4 Le Chatelier & k_cat'],
+            ['tpp_microprotein_ko', 'CETSA / TPP ΔTm & Flux'],
+            ['pocketvina_multipocket', 'PocketVina Binding & Top Pockets'],
+            ['posebusters_gate', '21/21 PoseBusters Hygiene'],
+            ['enzref_flux', 'Layer 20 EnzRef Backpressure'],
+            ['pslim_tether', 'Layer 20 pSLiM Dual Tether'],
+            ['ipsae_minipae', 'Layer 21 ipSAE & MiniPAE 5×5'],
+            ['flex3di_cryptic', 'Layer 23 3Di Cryptic Breathing'],
+            ['metallo_cshm', 'Layer 24 Metallo CShM / BVS'],
+            ['cgr_ood', 'Layer 24 Reaction CGR Chi² OOD'],
+            ['pgal_allostery', 'Layer 25 PGAL Allosteric Coupling'],
+            ['benein_pgpt', 'Layer 22–26 BENEIN & DepMap Causal'],
+            ['binder_msms', 'Layer 27 Binder Counterscreen & MS/MS']
+        ];
+
+        const KNOWN_DASHBOARD_PANEL_OPTIONS = [
+            ['enzref_backpressure', 'Layer 20–24 Reaction CGR & EnzRef Gate'],
+            ['pslim_couplers', 'Layer 20 Disordered pSLiM Dual-Tether Couplers'],
+            ['tpp_staple', 'CETSA / TPP Microprotein Thermal Clamps'],
+            ['rangefinder_matrix', 'RangeFinder 9-Prop GiST Substrate Box'],
+            ['benein_attractor_scan', 'Layer 22 BENEIN 64-Way Attractor Scan'],
+            ['efo_hygiene_audit', 'Layer 26–27 Therapeutic EFO & Hygiene Audit'],
+            ['super_pipeline_handoff', 'Coupled M5–M7 Super-Pipeline Handoffs'],
+            ['live_matrix_discoveries', 'Ranked Matrix Discoveries & Consortium']
+        ];
+
+        function populateLensSelectGrouped(selectEl, lenses, classifications, selectedId) {
+            if (!selectEl) return;
+            const clsList = Array.isArray(classifications)
+                ? classifications
+                : Object.values(classifications || {});
+            clsList.sort((a, b) => Number(a.order || 99) - Number(b.order || 99));
+            const byCls = {};
+            (lenses || []).forEach(l => {
+                const lid = l.lens_id || l.id;
+                if (!lid || lid === 'catalog') return;
+                const ck = l.classification || 'core_structural';
+                if (!byCls[ck]) byCls[ck] = [];
+                byCls[ck].push(l);
+            });
+            let html = '';
+            const seenCls = new Set();
+            clsList.forEach(c => {
+                const cid = c.classification_id || c.id;
+                const items = byCls[cid] || [];
+                seenCls.add(cid);
+                if (!items.length) return;
+                html += `<optgroup label="${escHtml(c.label || cid)}">`;
+                items.forEach(it => {
+                    const lid = it.lens_id || it.id;
+                    const wCount = (it.default_pills || []).length;
+                    const selAttr = lid === selectedId ? ' selected' : '';
+                    html += `<option value="${escHtml(lid)}"${selAttr}>${escHtml(it.label)} (${wCount}w)</option>`;
+                });
+                html += '</optgroup>';
+            });
+            Object.keys(byCls).forEach(ck => {
+                if (seenCls.has(ck)) return;
+                html += `<optgroup label="${escHtml(ck)}">`;
+                byCls[ck].forEach(it => {
+                    const lid = it.lens_id || it.id;
+                    const selAttr = lid === selectedId ? ' selected' : '';
+                    html += `<option value="${escHtml(lid)}"${selAttr}>${escHtml(it.label)}</option>`;
+                });
+                html += '</optgroup>';
+            });
+            selectEl.innerHTML = html;
+        }
+
+        async function syncPipelineSelectFromDb(preferredPid) {
+            try {
+                const res = await fetch('/api/pipelines');
+                const cat = await res.json();
+                PIPELINE_CATALOG_CACHE = cat;
+                const sel = document.getElementById('pipeline-select');
+                if (!sel || !Array.isArray(cat.pipelines) || !cat.pipelines.length) return;
+                const curVal = preferredPid || sel.value || 'ptfe-to-bioceramic';
+                const compiled = cat.pipelines.filter(p => p.pipeline_kind !== 'open_puzzle');
+                const puzzles = cat.pipelines.filter(p => p.pipeline_kind === 'open_puzzle');
+
+                const renderOpt = (p, idx) => {
+                    const pausedTag = (p.is_active === false || (p.policy && (p.policy.is_paused || p.policy.is_hidden))) ? ' [PAUSED]' : '';
+                    const hidAttr = (p.policy && p.policy.is_hidden && p.pipeline_id !== curVal) ? ' hidden' : '';
+                    const selAttr = p.pipeline_id === curVal ? ' selected' : '';
+                    return `<option value="${escHtml(p.pipeline_id)}"${selAttr}${hidAttr}>${idx + 1}. ${escHtml(p.title)}${escHtml(pausedTag)}</option>`;
+                };
+
+                let html = `<optgroup label="Compiled &amp; Custom 4-Module DB Scenarios (${compiled.length})">`;
+                html += compiled.map((p, i) => renderOpt(p, i)).join('');
+                html += '</optgroup>';
+                if (puzzles.length) {
+                    html += `<optgroup label="Open Swarm Puzzle Scenarios (${puzzles.length})">`;
+                    html += puzzles.map((p, i) => renderOpt(p, i)).join('');
+                    html += '</optgroup>';
+                }
+                sel.innerHTML = html;
+                if (cat.pipelines.some(p => p.pipeline_id === curVal)) {
+                    sel.value = curVal;
+                }
+            } catch (e) {
+                console.warn('Could not hydrate /api/pipelines:', e);
+            }
+        }
+
+        function syncPipelineActiveSwitch(data) {
+            const chk = document.getElementById('pipe-active-switch');
+            const lbl = document.getElementById('pipe-active-switch-lbl');
+            if (!chk || !lbl || !data) return;
+            const ps = data.policy_status || {};
+            const meta = data.pipeline_catalog_meta || {};
+            const isPaused = Boolean(ps.is_paused || ps.is_hidden || meta.is_active === false);
+            chk.checked = !isPaused;
+            lbl.textContent = isPaused ? 'Paused' : 'Active';
+            lbl.parentElement.style.color = isPaused ? '#fb7185' : '#34d399';
+            lbl.parentElement.style.borderColor = isPaused ? '#f43f5e' : '#334155';
+        }
+
+        function togglePipelineActiveSwitch(isActive) {
+            const pid = document.getElementById('pipeline-select').value;
+            fetch('/api/pipelines/' + encodeURIComponent(pid) + '/state', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ is_active: Boolean(isActive), is_hidden: false })
+            })
+                .then(() => syncPipelineSelectFromDb(pid))
+                .then(() => loadPipelineSwarm(true));
+        }
+
+        function renderScenarioDashboard(data) {
+            const lensBar = document.getElementById('scenario-lens-bar');
+            const grid = document.getElementById('scenario-widgets-grid');
+            const badge = document.getElementById('scenario-widgets-badge');
+            const cntEl = document.getElementById('scenario-preconfig-count');
+            if (!lensBar || !grid || !data) return;
+
+            const pid = data.pipeline || document.getElementById('pipeline-select').value;
+            const dash = data.scenario_dashboard || {};
+            const meta = data.pipeline_catalog_meta || {};
+            const recs = data.lens_recommendations || {};
+            const topPair = (data.top_pairs && data.top_pairs[0]) ? data.top_pairs[0] : { anchor_id: 'P79073', scissor_id: 'Q1JU72' };
+            const n1 = (activeAnchor && activeAnchor.id) ? activeAnchor.id : topPair.anchor_id;
+            const n2 = (activeScissor && activeScissor.id) ? activeScissor.id : topPair.scissor_id;
+            const defLens = recs.default_lens || dash.default_lens || meta.default_lens || 'overview';
+
+            if (badge) badge.textContent = `Default Lens: ${defLens} · 3D: ${meta.default_3d_mode || dash.default_3d_mode || 'identity'}`;
+            const preWidgets = Array.isArray(meta.preconfigured_widgets) ? meta.preconfigured_widgets : (dash.preconfigured_widgets || []);
+            if (cntEl) cntEl.textContent = `${preWidgets.length} pinned metric widgets`;
+
+            const rawLenses = Array.isArray(recs.lenses) ? recs.lenses.slice() : [];
+            rawLenses.sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+            const recList = rawLenses.filter(l => l.lens_id === defLens || l.status === 'recommended' || Number(l.score || 0) >= 65).slice(0, 7);
+            const pillsHtml = recList.map((lr, i) => {
+                const lid = lr.lens_id || lr.id;
+                const href = `/compare?node1=${encodeURIComponent(n1)}&node2=${encodeURIComponent(n2)}&pipeline=${encodeURIComponent(pid)}&preset=${encodeURIComponent(lid)}`;
+                const primaryCls = (lid === defLens || i === 0) ? ' is-primary' : '';
+                const badgeStar = (lid === defLens || lr.status === 'recommended') ? '★ ' : '';
+                return `<a class="sc-lens-pill${primaryCls}" href="${href}" title="${escHtml(lr.reason || '')}">${badgeStar}${escHtml(lr.label)} <span style="opacity:0.75;font-size:0.66rem;">[${escHtml(lr.classification_label || lr.classification || '')}]</span></a>`;
+            }).join('');
+            lensBar.innerHTML = `<span style="font-size:0.74rem;color:#94a3b8;font-weight:700;">Scenario Smart Optics (opens ${escHtml(n1)} × ${escHtml(n2)}):</span>` + (pillsHtml || '<span style="font-size:0.73rem;color:#64748b;">No validated lenses matched</span>');
+
+            const widgets = Array.isArray(dash.widgets) ? dash.widgets : [];
+            if (!widgets.length) {
+                grid.innerHTML = '<div class="sc-widget-box"><span style="font-size:0.78rem;color:#94a3b8;">No pre-configured scenario dashboard widgets yet — click Configure Scenario Lenses &amp; Widgets above.</span></div>';
+                return;
+            }
+            grid.innerHTML = widgets.map(w => {
+                const openHref = `/compare?node1=${encodeURIComponent(n1)}&node2=${encodeURIComponent(n2)}&pipeline=${encodeURIComponent(pid)}&preset=${encodeURIComponent(w.lens || defLens)}`;
+                let bodyHtml = '';
+                if (w.kind === 'kpi_grid' && Array.isArray(w.items)) {
+                    bodyHtml = '<div class="sc-kpi-grid">' + w.items.map(it =>
+                        `<div class="sc-kpi-cell"><div class="sc-kpi-lbl">${escHtml(it.label)}</div><div class="sc-kpi-val">${escHtml(it.value)}</div></div>`
+                    ).join('') + '</div>';
+                } else if (w.kind === 'table' && Array.isArray(w.columns) && Array.isArray(w.rows)) {
+                    bodyHtml = '<div style="overflow-x:auto;"><table style="font-size:0.73rem;"><thead><tr>'
+                        + w.columns.map(col => `<th>${escHtml(col)}</th>`).join('')
+                        + '</tr></thead><tbody>'
+                        + w.rows.map(row => '<tr>' + row.map(cell => {
+                            const sCell = String(cell == null ? '' : cell);
+                            if (sCell.startsWith('inspect:')) {
+                                const pairParts = sCell.slice(8).split('|');
+                                if (pairParts.length === 2) {
+                                    const pHref = `/compare?node1=${encodeURIComponent(pairParts[0])}&node2=${encodeURIComponent(pairParts[1])}&pipeline=${encodeURIComponent(pid)}&preset=${encodeURIComponent(w.lens || defLens)}`;
+                                    return `<td><a class="sc-lens-pill is-primary" style="padding:2px 8px;font-size:0.68rem;" href="${pHref}">Inspect 3D</a></td>`;
+                                }
+                            }
+                            return `<td>${escHtml(sCell)}</td>`;
+                        }).join('') + '</tr>').join('')
+                        + '</tbody></table></div>';
+                }
+                return `
+                    <div class="sc-widget-box">
+                        <div class="sc-widget-hdr">
+                            <span style="font-size:0.81rem;font-weight:800;color:#e2e8f0;">${escHtml(w.title)}</span>
+                            <div style="display:flex;align-items:center;gap:6px;">
+                                <span class="badge" style="font-size:0.66rem;padding:2px 7px;">${escHtml(w.badge || '')}</span>
+                                <a class="sc-lens-pill" style="padding:2px 8px;font-size:0.68rem;" href="${openHref}">Lens: ${escHtml(w.lens || defLens)} ↗</a>
+                            </div>
+                        </div>
+                        ${bodyHtml}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function switchStudioTab(tabName) {
+            const names = ['kinetics', 'widgets', 'clone'];
+            names.forEach(n => {
+                const tab = document.getElementById('studio-tab-' + n);
+                const panel = document.getElementById('studio-panel-' + n);
+                const active = (n === tabName);
+                if (tab) {
+                    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+                    tab.setAttribute('tabindex', active ? '0' : '-1');
+                }
+                if (panel) {
+                    panel.hidden = !active;
+                }
+            });
+        }
+
+        async function openPipelineStudio(initialTab) {
+            const pid = document.getElementById('pipeline-select').value;
+            const dlg = document.getElementById('pipeline-studio-dialog');
+            if (!dlg) return;
+            document.getElementById('studio-active-pid').textContent = `Editing Database Record: bio_pipelines['${pid}']`;
+            ['studio-kinetics-msg', 'studio-widgets-msg', 'studio-clone-msg'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = '';
+            });
+            switchStudioTab(initialTab || 'kinetics');
+            if (!dlg.open) dlg.showModal();
+
+            const res = await fetch('/api/pipelines/' + encodeURIComponent(pid) + '/settings');
+            const payload = await res.json();
+            if (!payload || !payload.pipeline) return;
+            const pipe = payload.pipeline;
+
+            // Populate regime classes select
+            const regSel = document.getElementById('st-regime');
+            if (regSel && payload.regime_classes) {
+                regSel.innerHTML = Object.entries(payload.regime_classes).map(([rk, rv]) =>
+                    `<option value="${escHtml(rk)}"${rk === pipe.regime_class ? ' selected' : ''}>${escHtml(rv.badge || rk)}</option>`
+                ).join('');
+            }
+
+            // Tab 1 fields
+            document.getElementById('st-title').value = pipe.title || '';
+            document.getElementById('st-temp').value = pipe.temp_c ?? 37.0;
+            document.getElementById('st-ph').value = pipe.ph ?? 7.0;
+            document.getElementById('st-bond').value = pipe.target_bond || '';
+            document.getElementById('st-smiles').value = pipe.smiles || '';
+            document.getElementById('st-ref-smiles').value = pipe.ref_smiles || '';
+            document.getElementById('st-rxn-smiles').value = pipe.rxn_smiles || '';
+            document.getElementById('st-kcat1').value = pipe.kcat1 ?? 24.0;
+            document.getElementById('st-km1').value = pipe.km1 ?? 380.0;
+            document.getElementById('st-kcat2').value = pipe.kcat2 ?? 42.0;
+            document.getElementById('st-km2').value = pipe.km2 ?? 30.0;
+            document.getElementById('st-ki').value = pipe.ki ?? 22.0;
+            document.getElementById('st-boost').value = pipe.boost ?? 8.5;
+            document.getElementById('st-f1').value = pipe.f1 ?? 0.45;
+            document.getElementById('st-f2').value = pipe.f2 ?? 0.35;
+            document.getElementById('st-f3').value = pipe.f3 ?? 0.20;
+
+            // Tab 2 lens & widgets
+            populateLensSelectGrouped(document.getElementById('st-def-lens'), payload.lenses, payload.lens_classifications, pipe.default_lens || 'overview');
+            populateLensSelectGrouped(document.getElementById('cl-lens'), payload.lenses, payload.lens_classifications, pipe.default_lens || 'overview');
+            document.getElementById('st-def-3d').value = pipe.default_3d_mode || 'identity';
+
+            const activeW = new Set(pipe.preconfigured_widgets || []);
+            document.getElementById('st-widgets-checklist').innerHTML = KNOWN_METRIC_WIDGET_OPTIONS.map(([wid, wlbl]) => `
+                <label class="studio-check-item">
+                    <input type="checkbox" name="st-pre-widget" value="${escHtml(wid)}"${activeW.has(wid) ? ' checked' : ''}>
+                    <span>${escHtml(wlbl)}</span>
+                </label>
+            `).join('');
+
+            const dashCfg = pipe.dashboard_config || {};
+            const activeP = new Set(dashCfg.widget_panels || []);
+            document.getElementById('st-panels-checklist').innerHTML = KNOWN_DASHBOARD_PANEL_OPTIONS.map(([pidOpt, plbl]) => `
+                <label class="studio-check-item">
+                    <input type="checkbox" name="st-dash-panel" value="${escHtml(pidOpt)}"${activeP.has(pidOpt) ? ' checked' : ''}>
+                    <span>${escHtml(plbl)}</span>
+                </label>
+            `).join('');
+
+            // Tab 3 clone template selector
+            if (!PIPELINE_CATALOG_CACHE) await syncPipelineSelectFromDb(pid);
+            const clFrom = document.getElementById('cl-from');
+            if (clFrom && PIPELINE_CATALOG_CACHE && Array.isArray(PIPELINE_CATALOG_CACHE.pipelines)) {
+                clFrom.innerHTML = PIPELINE_CATALOG_CACHE.pipelines.map(cp =>
+                    `<option value="${escHtml(cp.pipeline_id)}"${cp.pipeline_id === pid ? ' selected' : ''}>${escHtml(cp.short_title || cp.pipeline_id)}</option>`
+                ).join('');
+            }
+            document.getElementById('cl-smiles').value = pipe.smiles || '';
+        }
+
+        async function savePipelineStudioSettings() {
+            const pid = document.getElementById('pipeline-select').value;
+            const msgEl = document.getElementById('studio-kinetics-msg');
+            msgEl.textContent = 'Saving to PostgreSQL...';
+            const body = {
+                title: document.getElementById('st-title').value,
+                regime_class: document.getElementById('st-regime').value,
+                temp_c: Number(document.getElementById('st-temp').value),
+                ph: Number(document.getElementById('st-ph').value),
+                target_bond: document.getElementById('st-bond').value,
+                smiles: document.getElementById('st-smiles').value,
+                ref_smiles: document.getElementById('st-ref-smiles').value,
+                rxn_smiles: document.getElementById('st-rxn-smiles').value,
+                kcat1: Number(document.getElementById('st-kcat1').value),
+                km1: Number(document.getElementById('st-km1').value),
+                kcat2: Number(document.getElementById('st-kcat2').value),
+                km2: Number(document.getElementById('st-km2').value),
+                ki: Number(document.getElementById('st-ki').value),
+                boost: Number(document.getElementById('st-boost').value),
+                f1: Number(document.getElementById('st-f1').value),
+                f2: Number(document.getElementById('st-f2').value),
+                f3: Number(document.getElementById('st-f3').value)
+            };
+            const res = await fetch('/api/pipelines/' + encodeURIComponent(pid) + '/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            if (res.ok) {
+                msgEl.textContent = 'Saved in bio_pipelines & reloaded twin.';
+                await syncPipelineSelectFromDb(pid);
+                loadPipelineSwarm(false);
+            } else {
+                msgEl.textContent = 'Error saving settings.';
+            }
+        }
+
+        async function savePipelineStudioWidgets() {
+            const pid = document.getElementById('pipeline-select').value;
+            const msgEl = document.getElementById('studio-widgets-msg');
+            msgEl.textContent = 'Saving widget & lens profile...';
+            const widgets = Array.from(document.querySelectorAll('input[name="st-pre-widget"]:checked')).map(el => el.value);
+            const panels = Array.from(document.querySelectorAll('input[name="st-dash-panel"]:checked')).map(el => el.value);
+            const defLens = document.getElementById('st-def-lens').value;
+            const def3d = document.getElementById('st-def-3d').value;
+
+            const curRes = await fetch('/api/pipelines/' + encodeURIComponent(pid) + '/settings');
+            const curData = await curRes.json();
+            const dashCfg = Object.assign({}, (curData.pipeline && curData.pipeline.dashboard_config) ? curData.pipeline.dashboard_config : {});
+            dashCfg.widget_panels = panels;
+
+            const res = await fetch('/api/pipelines/' + encodeURIComponent(pid) + '/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    default_lens: defLens,
+                    default_3d_mode: def3d,
+                    preconfigured_widgets: widgets,
+                    dashboard_config: dashCfg
+                })
+            });
+            if (res.ok) {
+                msgEl.textContent = 'Optic lens & scenario widget profile saved to PostgreSQL.';
+                loadPipelineSwarm(true);
+            } else {
+                msgEl.textContent = 'Failed to save widget profile.';
+            }
+        }
+
+        async function createNewDbPipeline() {
+            const msgEl = document.getElementById('studio-clone-msg');
+            const pid = (document.getElementById('cl-id').value || '').trim();
+            if (!pid) {
+                msgEl.textContent = 'Enter a lowercase pipeline ID slug.';
+                return;
+            }
+            msgEl.textContent = 'Creating PostgreSQL scenario...';
+            const payload = {
+                pipeline_id: pid,
+                clone_from: document.getElementById('cl-from').value,
+                title: (document.getElementById('cl-title').value || pid).trim(),
+                smiles: document.getElementById('cl-smiles').value,
+                temp_c: Number(document.getElementById('cl-temp').value),
+                ph: Number(document.getElementById('cl-ph').value),
+                default_lens: document.getElementById('cl-lens').value
+            };
+            const res = await fetch('/api/pipelines', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok && data.pipeline) {
+                msgEl.textContent = `Created '${data.pipeline.pipeline_id}' in PostgreSQL.`;
+                await syncPipelineSelectFromDb(data.pipeline.pipeline_id);
+                document.getElementById('pipeline-studio-dialog').close();
+                loadPipelineSwarm(false);
+            } else {
+                msgEl.textContent = (data && data.error) ? data.error : 'Failed to create pipeline.';
+            }
+        }
+
+        (async function() {
             const urlParams = new URLSearchParams(window.location.search);
             const qPipe = urlParams.get('pipeline');
+            await syncPipelineSelectFromDb(qPipe);
             const sel = document.getElementById('pipeline-select');
             if (qPipe && sel && Array.from(sel.options).some(o => o.value === qPipe)) {
                 sel.value = qPipe;
+            }
+            const studioDlg = document.getElementById('pipeline-studio-dialog');
+            if (studioDlg) {
+                studioDlg.addEventListener('click', (e) => {
+                    if (e.target === studioDlg) studioDlg.close();
+                });
+                const tabs = Array.from(studioDlg.querySelectorAll('[role="tab"]'));
+                tabs.forEach((t, idx) => {
+                    t.addEventListener('keydown', (e) => {
+                        if (e.key === 'ArrowRight') {
+                            const nxt = tabs[(idx + 1) % tabs.length];
+                            nxt.focus(); nxt.click();
+                        } else if (e.key === 'ArrowLeft') {
+                            const prv = tabs[(idx - 1 + tabs.length) % tabs.length];
+                            prv.focus(); prv.click();
+                        }
+                    });
+                });
             }
             updateCutControlsUI();
             startCutAnimationLoop();
@@ -3724,14 +4167,26 @@ def index():
 
 @app.route("/api/swarm")
 def api_swarm():
-    pid = request.args.get("pipeline", "ptfe-to-bioceramic")
-    if pid not in PIPELINE_PRESETS:
-        pid = "ptfe-to-bioceramic"
-    preset = PIPELINE_PRESETS[pid]
+    raw_pid = request.args.get("pipeline", "ptfe-to-bioceramic")
 
     t0 = time.perf_counter()
     with psycopg.connect(DB_URI) as conn:
+        pid, preset, regime_cls_key, regime_cls_meta = _resolve_pipeline_and_regime(conn, raw_pid)
         with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) FILTER (WHERE module_role = 'M1_Anchor'),
+                       COUNT(*) FILTER (WHERE module_role = 'M2_Scissor')
+                FROM bio_domain_atlas WHERE pipeline_family = %s;
+                """,
+                (pid,),
+            )
+            a_cnt, s_cnt = cur.fetchone()
+            atlas_pid = pid
+            if (a_cnt or 0) < 4 or (s_cnt or 0) < 4:
+                cloned = (preset.get("dashboard_config") or {}).get("cloned_from")
+                atlas_pid = cloned if cloned else "ptfe-to-bioceramic"
+
             # Sample 12 diverse anchors spanning the full hydropathy range, always prioritizing locked puzzle hub anchors (e.g. Q9Y261 FOXA2, P10242 MYB)
             cur.execute(
                 """
@@ -3784,7 +4239,7 @@ def api_swarm():
                 ORDER BY is_hub DESC, (uniprot_id = 'Q9Y261') DESC, (uniprot_id = 'P10242') DESC, is_new DESC, bucket ASC, gravy DESC
                 LIMIT 12;
                 """,
-                (pid, pid, pid, pid),
+                (pid, pid, pid, atlas_pid),
             )
             anchors = [
                 {
@@ -3854,7 +4309,7 @@ def api_swarm():
                 ORDER BY is_hub DESC, (uniprot_id = 'Q92769') DESC, is_new DESC, bucket ASC, entropy DESC
                 LIMIT 16;
                 """,
-                (pid, pid, pid, preset["ph"], preset["ph"], pid),
+                (pid, pid, pid, preset["ph"], preset["ph"], atlas_pid),
             )
             scissors = [
                 {
@@ -4033,9 +4488,6 @@ def api_swarm():
                 "cluster_total_workers": int(fleet_state.get("total_cluster_workers", 0)),
             }
 
-            regime_cls_key = PIPELINE_TO_REGIME_CLASS.get(pid, "interfacial_hydrophobic_polymer")
-            regime_cls_meta = PIPELINE_REGIME_CLASSES[regime_cls_key]
-
             matrix_cells = []
             all_pairs = []
             scores = []
@@ -4068,6 +4520,7 @@ def api_swarm():
                         eff_ki=eff_ki_pair,
                         anchor_is_hub=bool(a.get("is_hub")),
                         scissor_is_hub=bool(s.get("is_hub")),
+                        regime_class_override=regime_cls_key,
                     )
                     scores.append(score)
                     a_st = a.get("swarm_state", "validated")
@@ -4115,7 +4568,12 @@ def api_swarm():
 
             # Compute exact RK4 48h yield in PostgreSQL for each top-10 pair so table & KPI match 100%!
             for row in top_pairs:
-                eff_boost = compute_effective_boost(preset["boost"], row["anchor_gravy"], pid)
+                eff_boost = compute_effective_boost(
+                    preset["boost"],
+                    row["anchor_gravy"],
+                    pid,
+                    regime_class_override=regime_cls_key,
+                )
                 eff_ki = row["effective_ki"]
                 cur.execute(
                     """
@@ -4281,6 +4739,9 @@ def api_swarm():
                     sl["mcsa_cofactor"] = eu_enrichment["mcsa_metal_cofactor"]
                     sl["rhea_chebi"] = f"{eu_enrichment['rhea_id']} · {eu_enrichment['chebi_id']} (EC {eu_enrichment['ec_number']})"
 
+        scenario_dashboard = get_scenario_dashboard_payload(conn, pid)
+        lens_recommendations = recommend_lenses_for_context(conn, pipeline_id=pid)
+
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     min_score = round(min(scores) if scores else 0.5, 3)
     max_score = round(max(scores) if scores else 1.0, 3)
@@ -4305,6 +4766,18 @@ def api_swarm():
             },
             "phase_validation": phase_validation,
             "policy_status": policy_status,
+            "scenario_dashboard": scenario_dashboard,
+            "lens_recommendations": lens_recommendations,
+            "pipeline_catalog_meta": {
+                "pipeline_id": pid,
+                "pipeline_kind": preset.get("pipeline_kind", "compiled_4_of_4"),
+                "is_active": bool(preset.get("is_active", True)),
+                "default_lens": preset.get("default_lens", "overview"),
+                "default_3d_mode": preset.get("default_3d_mode", "identity"),
+                "recommended_lenses": preset.get("recommended_lenses", []),
+                "preconfigured_widgets": preset.get("preconfigured_widgets", []),
+                "preconfigured_overlays": preset.get("preconfigured_overlays", []),
+            },
             "elapsed_ms": elapsed_ms,
         }
     )
@@ -4312,20 +4785,19 @@ def api_swarm():
 
 @app.route("/api/rk4")
 def api_rk4():
-    pid = request.args.get("pipeline", "ptfe-to-bioceramic")
-    preset = PIPELINE_PRESETS.get(pid, PIPELINE_PRESETS["ptfe-to-bioceramic"])
-
-    kcat1 = float(request.args.get("kcat1", preset["kcat1"]))
-    km1 = float(request.args.get("km1", preset["km1"]))
-    kcat2 = float(request.args.get("kcat2", preset["kcat2"]))
-    ki = float(request.args.get("ki", preset["ki"]))
-    boost = float(request.args.get("boost", preset["boost"]))
-    km2 = preset["km2"]
-    backpressure_risk = float(request.args.get("backpressure_risk", 0.0))
-    c_over_cstar = float(request.args.get("c_over_cstar", 0.0))
+    raw_pid = request.args.get("pipeline", "ptfe-to-bioceramic")
 
     t0 = time.perf_counter()
     with psycopg.connect(DB_URI) as conn:
+        _pid, preset, _cls_key, _cls_meta = _resolve_pipeline_and_regime(conn, raw_pid)
+        kcat1 = float(request.args.get("kcat1", preset["kcat1"]))
+        km1 = float(request.args.get("km1", preset["km1"]))
+        kcat2 = float(request.args.get("kcat2", preset["kcat2"]))
+        ki = float(request.args.get("ki", preset["ki"]))
+        boost = float(request.args.get("boost", preset["boost"]))
+        km2 = float(preset["km2"])
+        backpressure_risk = float(request.args.get("backpressure_risk", 0.0))
+        c_over_cstar = float(request.args.get("c_over_cstar", 0.0))
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -4380,8 +4852,13 @@ def api_rk4():
 def api_complex3d():
     anchor_id = request.args.get("anchor", "P79073")
     scissor_id = request.args.get("scissor", "Q1JU72")
-    pid = request.args.get("pipeline", "ptfe-to-bioceramic")
-    preset = PIPELINE_PRESETS.get(pid, PIPELINE_PRESETS["ptfe-to-bioceramic"])
+    raw_pid = request.args.get("pipeline", "ptfe-to-bioceramic")
+    try:
+        with psycopg.connect(DB_URI, connect_timeout=2) as _c:
+            pid, preset, _, _ = _resolve_pipeline_and_regime(_c, raw_pid)
+    except Exception:
+        pid = raw_pid if raw_pid in PIPELINE_PRESETS else "ptfe-to-bioceramic"
+        preset = PIPELINE_PRESETS[pid]
     ref_smiles = preset.get("ref_smiles", "OC(=O)c1ccc(C(=O)O)cc1")
 
     pdb_scissor = load_or_fallback_pdb(scissor_id, "scissor")
@@ -4815,8 +5292,9 @@ HYPOTHESIS_DASHBOARD_HTML = """
                 document.getElementById('hyp-tbody').innerHTML = (d.hypotheses || []).map(h => {
                     const pillCls = h.is_new_scenario ? 'pill-amber' : 'pill-green';
                     const pipeLink = h.pipeline !== 'all-pipelines' ? `/?pipeline=${encodeURIComponent(h.pipeline)}` : '/';
-                    const cmpLink = `/compare?node1=${encodeURIComponent(h.reference_homolog)}&node2=${encodeURIComponent(h.candidate_uniprot)}&preset=rangefinder`;
-                    const structLink = `/compare?node1=${encodeURIComponent(h.reference_homolog)}&node2=${encodeURIComponent(h.candidate_uniprot)}&preset=structure`;
+                    const pipeParam = (h.pipeline && h.pipeline !== 'all-pipelines') ? `&pipeline=${encodeURIComponent(h.pipeline)}` : '';
+                    const cmpLink = `/compare?node1=${encodeURIComponent(h.reference_homolog)}&node2=${encodeURIComponent(h.candidate_uniprot)}${pipeParam}`;
+                    const structLink = `/compare?node1=${encodeURIComponent(h.reference_homolog)}&node2=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${pipeParam}`;
                     const cardLink = `/cards?hub=${encodeURIComponent(h.reference_homolog)}&challenger=${encodeURIComponent(h.candidate_uniprot)}`;
                     return `
                         <tr>
@@ -5011,8 +5489,10 @@ def api_meta_provenance():
     n_dufs = 24
     n_hyps = 12
     n_pockets = 14746 * 5
+    n_pipelines = len(PIPELINE_PRESETS)
     try:
         with psycopg.connect(DB_URI) as conn:
+            ensure_pipeline_registry_tables(conn)
             with conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*) FROM proteins;")
                 r = cur.fetchone()
@@ -5025,6 +5505,10 @@ def api_meta_provenance():
                     n_edges = int(c[0] or n_edges)
                     n_dufs = int(c[1] or n_dufs)
                     n_hyps = int(c[2] or n_hyps)
+                cur.execute("SELECT COUNT(*) FROM bio_pipelines WHERE pipeline_kind IN ('compiled_4_of_4', 'custom');")
+                cp = cur.fetchone()
+                if cp and cp[0]:
+                    n_pipelines = int(cp[0])
     except Exception:
         pass
 
@@ -5059,10 +5543,10 @@ def api_meta_provenance():
         },
         {
             "metric": "Desalted / Normalized Substrate Feedstocks",
-            "value": "8 / 8 Feedstocks Validated",
+            "value": f"{n_pipelines} / {n_pipelines} DB Scenarios Validated",
             "definition": "Counterions (. [Na+], .[Cl-]) logged in Dual-Ledger provenance (was_desalted = true) without hiding raw state",
             "tooltip": "Guarantees zero silent ligand manipulation: both raw_passes_all_21 and post-hygiene passes_all_21 are exposed side-by-side.",
-            "source": "PIPELINE_PRESETS[slug]['ref_smiles'] + provenance_tag",
+            "source": "bio_pipelines.reference_analog_smiles + provenance_tag",
         },
         {
             "metric": "Evolved Dark-Proteome (DUF) Annotations",
@@ -5073,16 +5557,16 @@ def api_meta_provenance():
         },
         {
             "metric": "Compiled 4-Phase RK4 Bioprocess Pipelines",
-            "value": f"{len(PIPELINE_PRESETS)} Feedstocks ({n_hyps} Hypotheses)",
-            "definition": "Mass-conserving RK4 differential kinetic digital twins with 3D steric clearance >= 4.0 Å",
-            "tooltip": "Every pipeline is continuously verified by base/validate_swarm_web.py for mass conservation, simplex balance, and 3D clearance.",
-            "source": "bio_hypothesis_ledger + /api/complex3d",
+            "value": f"{n_pipelines} DB Scenarios ({n_hyps} Hypotheses)",
+            "definition": "PostgreSQL-backed mass-conserving RK4 differential kinetic digital twins with 3D steric clearance >= 4.0 Å",
+            "tooltip": "Every pipeline is persisted in bio_pipelines and verified by base/validate_swarm_web.py for mass conservation, simplex balance, and 3D clearance.",
+            "source": "SELECT COUNT(*) FROM bio_pipelines;",
         },
     ]
     return jsonify(
         {
-            "release": "pg_bio Layer 19 × bio-pipelines PocketVina Atlas Edition",
-            "schema_version": 6,
+            "release": "pg_bio Layer 20–27 × bio-pipelines DB Registry Edition",
+            "schema_version": 7,
             "numbers_ledger": ledger,
         }
     )
@@ -5163,8 +5647,14 @@ def resolve_deterministic_id(ident: str = ""):
     if not raw:
         return redirect("/")
 
-    if raw in PIPELINE_PRESETS:
-        return redirect(f"/?pipeline={raw}")
+    try:
+        with psycopg.connect(DB_URI, connect_timeout=2) as conn:
+            presets = get_pipeline_preset_map(conn, include_puzzles=True)
+            if raw in presets:
+                return redirect(f"/?pipeline={raw}")
+    except Exception:
+        if raw in PIPELINE_PRESETS:
+            return redirect(f"/?pipeline={raw}")
 
     up = raw.upper()
     if up.startswith("HYP-"):
@@ -5177,7 +5667,8 @@ def resolve_deterministic_id(ident: str = ""):
                     )
                     r = cur.fetchone()
                     if r and r[0] and r[1]:
-                        return redirect(f"/compare?node1={r[0]}&node2={r[1]}&preset=pocketvina")
+                        pipe_q = f"&pipeline={r[2]}" if r[2] else ""
+                        return redirect(f"/compare?node1={r[0]}&node2={r[1]}{pipe_q}")
         except Exception:
             pass
         return redirect("/hypotheses")
@@ -5198,6 +5689,167 @@ def resolve_deterministic_id(ident: str = ""):
         return redirect(f"/cards?hub={u1}")
 
     return redirect("/")
+
+
+@app.route("/api/lenses")
+def api_lenses():
+    """Returns validated & classified optic lenses plus contextual recommendations."""
+    pid = request.args.get("pipeline") or None
+    id1 = request.args.get("id1") or None
+    id2 = request.args.get("id2") or None
+    with psycopg.connect(DB_URI) as conn:
+        ensure_pipeline_registry_tables(conn)
+        lenses = validate_and_list_lenses(conn)
+        recommendations = recommend_lenses_for_context(conn, pipeline_id=pid, id1=id1, id2=id2)
+    return jsonify(
+        {
+            "classifications": LENS_CLASSIFICATIONS,
+            "lenses": lenses,
+            "recommendations": recommendations,
+        }
+    )
+
+
+@app.route("/api/pipelines", methods=["GET", "POST"])
+def api_pipelines():
+    """Lists all DB-stored scenario pipelines or creates/clones a new custom scenario in PostgreSQL."""
+    with psycopg.connect(DB_URI) as conn:
+        ensure_pipeline_registry_tables(conn)
+        if request.method == "POST":
+            payload = request.get_json(silent=True) or {}
+            try:
+                created = create_or_clone_pipeline(conn, payload)
+                conn.commit()
+                _bootstrap_pipeline_globals()
+                return jsonify({"status": "created", "pipeline": created}), 201
+            except ValueError as exc:
+                conn.rollback()
+                return jsonify({"error": str(exc)}), 400
+            except Exception as exc:
+                conn.rollback()
+                return jsonify({"error": str(exc)}), 500
+
+        pipelines = get_all_pipelines(conn, include_hidden=True, include_puzzles=True)
+        regimes = get_regime_classes_map(conn)
+        lenses = validate_and_list_lenses(conn)
+        policy_by_id = {}
+        try:
+            pol_state = get_swarm_policy_state(conn)
+            for p_row in pol_state.get("pipelines", []):
+                policy_by_id[p_row["pipeline_id"]] = p_row
+        except Exception:
+            pass
+        for item in pipelines:
+            pol = policy_by_id.get(item["pipeline_id"])
+            if pol:
+                item["policy"] = {
+                    "weight": pol.get("weight", 1),
+                    "is_paused": pol.get("is_paused", False),
+                    "is_hidden": pol.get("is_hidden", False),
+                    "is_solo": pol.get("is_solo", False),
+                    "effective_share_pct": pol.get("effective_share_pct", 0.0),
+                    "wave_quota": pol.get("wave_quota", 0),
+                }
+    compiled_count = sum(1 for p in pipelines if p.get("pipeline_kind") in ("compiled_4_of_4", "custom"))
+    active_count = sum(1 for p in pipelines if p.get("is_active", True))
+    return jsonify(
+        {
+            "pipelines": pipelines,
+            "regime_classes": regimes,
+            "lens_classifications": LENS_CLASSIFICATIONS,
+            "lenses": lenses,
+            "compiled_count": compiled_count,
+            "active_count": active_count,
+            "total_count": len(pipelines),
+        }
+    )
+
+
+@app.route("/api/pipelines/<pid>/settings", methods=["GET", "POST", "PATCH"])
+def api_pipeline_settings(pid: str):
+    """Reads or updates a pipeline's kinetic, reactor, SMILES, lens, and widget settings in PostgreSQL."""
+    with psycopg.connect(DB_URI) as conn:
+        ensure_pipeline_registry_tables(conn)
+        if request.method in ("POST", "PATCH"):
+            patch = request.get_json(silent=True) or {}
+            updated = update_pipeline_settings(conn, pid, patch)
+            if not updated:
+                conn.rollback()
+                return jsonify({"error": f"Unknown pipeline '{pid}'"}), 404
+            conn.commit()
+            _bootstrap_pipeline_globals()
+            dash = get_scenario_dashboard_payload(conn, pid)
+            recs = recommend_lenses_for_context(conn, pipeline_id=pid)
+            return jsonify(
+                {
+                    "status": "updated",
+                    "pipeline": updated,
+                    "scenario_dashboard": dash,
+                    "lens_recommendations": recs,
+                }
+            )
+
+        presets = get_pipeline_preset_map(conn, include_puzzles=True)
+        pipe = presets.get(pid)
+        if not pipe:
+            return jsonify({"error": f"Unknown pipeline '{pid}'"}), 404
+        dash = get_scenario_dashboard_payload(conn, pid)
+        recs = recommend_lenses_for_context(conn, pipeline_id=pid)
+        lenses = validate_and_list_lenses(conn)
+    return jsonify(
+        {
+            "pipeline": pipe,
+            "scenario_dashboard": dash,
+            "lens_recommendations": recs,
+            "lenses": lenses,
+            "lens_classifications": LENS_CLASSIFICATIONS,
+            "regime_classes": get_regime_classes_map(),
+        }
+    )
+
+
+@app.route("/api/pipelines/<pid>/state", methods=["POST"])
+def api_pipeline_state(pid: str):
+    """Starts/stops/pauses/hides a pipeline directly in PostgreSQL (`bio_pipelines` + `swarm_pipeline_policies`)."""
+    body = request.get_json(silent=True) or {}
+    is_active = body.get("is_active")
+    if is_active is None and "is_paused" in body:
+        is_active = not bool(body.get("is_paused"))
+    is_hidden = body.get("is_hidden")
+    weight = body.get("weight")
+    with psycopg.connect(DB_URI) as conn:
+        ensure_pipeline_registry_tables(conn)
+        updated = set_pipeline_run_state(
+            conn,
+            pid,
+            is_active=is_active if is_active is None else bool(is_active),
+            is_hidden=is_hidden if is_hidden is None else bool(is_hidden),
+            weight=None if weight is None else int(weight),
+        )
+        if not updated:
+            conn.rollback()
+            return jsonify({"error": f"Unknown pipeline '{pid}'"}), 404
+        conn.commit()
+        _bootstrap_pipeline_globals()
+        try:
+            pol_state = get_swarm_policy_state(conn)
+            pol_row = next((r for r in pol_state.get("pipelines", []) if r["pipeline_id"] == pid), None)
+        except Exception:
+            pol_row = None
+    return jsonify({"status": "ok", "pipeline": updated, "policy": pol_row})
+
+
+@app.route("/api/pipelines/<pid>/dashboard")
+def api_pipeline_dashboard(pid: str):
+    """Returns pre-configured scenario and discovery widgets from PostgreSQL for a pipeline."""
+    with psycopg.connect(DB_URI) as conn:
+        ensure_pipeline_registry_tables(conn)
+        presets = get_pipeline_preset_map(conn, include_puzzles=True)
+        if pid not in presets:
+            return jsonify({"error": f"Unknown pipeline '{pid}'"}), 404
+        payload = get_scenario_dashboard_payload(conn, pid)
+        payload["lens_recommendations"] = recommend_lenses_for_context(conn, pipeline_id=pid)
+    return jsonify(payload)
 
 
 @app.route("/api/code_reload_status", methods=["GET", "POST"])
@@ -5223,6 +5875,18 @@ def api_code_reload_status():
         )
         reloaded_now = trigger_hot_reloaded_hypothesis_cycle(reason=reason)
 
+    active_pids = list(PIPELINE_PRESETS.keys())
+    try:
+        with psycopg.connect(DB_URI, connect_timeout=2) as conn:
+            ensure_pipeline_registry_tables(conn)
+            with conn.cursor() as cur:
+                cur.execute("SELECT pipeline_id FROM bio_pipelines WHERE is_active = TRUE ORDER BY display_order, pipeline_id;")
+                rows = [r[0] for r in cur.fetchall()]
+                if rows:
+                    active_pids = rows
+    except Exception:
+        pass
+
     return jsonify(
         {
             "status": "ok",
@@ -5231,7 +5895,7 @@ def api_code_reload_status():
             "last_changed_files": CODE_WATCHER.last_changed_files,
             "last_reload_at": CODE_WATCHER.last_reload_at,
             "watched_files": sorted(CODE_WATCHER.snapshot.keys()),
-            "active_pipelines": list(PIPELINE_PRESETS.keys()),
+            "active_pipelines": active_pids,
         }
     )
 

@@ -10,6 +10,7 @@ from base.swarm_policy import (
     COMPILED_PIPELINE_DEFAULTS,
     COMPILED_PIPELINE_IDS,
     ensure_swarm_policy_tables,
+    get_compiled_pipeline_ids,
     get_research_fleet_state,
     get_swarm_policy_state,
     recover_stale_node_leases,
@@ -508,6 +509,7 @@ def compute_system_health(conn: psycopg.Connection) -> dict[str, Any]:
                 pk = fam.split("Puzzle Retro-Feed (", 1)[1].split(" ·", 1)[0].split(")", 1)[0].strip()
             expl_by_pid[pk] = expl_by_pid.get(pk, 0) + int(cnt or 0)
 
+        compiled_ids = get_compiled_pipeline_ids(conn)
         # Build per-pipeline matrix audit & evaluate Check #5 (Compiled Cohorts)
         empty_axis_pipes: list[str] = []
         starved_role_pipes: list[str] = []
@@ -638,7 +640,7 @@ def compute_system_health(conn: psycopg.Connection) -> dict[str, Any]:
             }
         else:
             c5_st = "healthy"
-            c5_sum = f"All {len(COMPILED_PIPELINE_IDS)} compiled 4/4 pipelines have populated M1_Anchor × M2_Scissor cohorts & balanced frontiers"
+            c5_sum = f"All {len(compiled_ids)} compiled 4/4 pipelines have populated M1_Anchor × M2_Scissor cohorts & balanced frontiers"
             c5_rem = None
 
         checks.append(
@@ -649,12 +651,12 @@ def compute_system_health(conn: psycopg.Connection) -> dict[str, Any]:
                 "status": c5_st,
                 "summary": c5_sum,
                 "metrics": {
-                    "compiled_pipelines": len(COMPILED_PIPELINE_IDS),
+                    "compiled_pipelines": len(compiled_ids),
                     "empty_axis_pipelines": len(empty_axis_pipes),
                     "starved_or_skewed_pipelines": len(starved_role_pipes),
                 },
                 "details": empty_axis_pipes + starved_role_pipes
-                or [f"All {len(COMPILED_PIPELINE_IDS)} compiled pipelines verified with >=4 M1_Anchor & >=4 M2_Scissor domains"],
+                or [f"All {len(compiled_ids)} compiled pipelines verified with >=4 M1_Anchor & >=4 M2_Scissor domains"],
                 "remediation": c5_rem,
                 "deep_link": "/",
             }
@@ -1128,7 +1130,11 @@ def execute_health_remediation(conn: psycopg.Connection, payload: dict[str, Any]
         actions_taken.append(f"Recovered {rec} expired lease(s) & reset {orph_fixed} orphaned Exploring edge(s)")
 
     def _do_fix_zero_weights():
-        defaults_map = {pid: w for pid, _t, w in COMPILED_PIPELINE_DEFAULTS}
+        try:
+            from base.pipeline_registry import get_compiled_pipeline_defaults_list
+            defaults_map = {pid: w for pid, _t, w in get_compiled_pipeline_defaults_list(conn)}
+        except Exception:
+            defaults_map = {pid: w for pid, _t, w in COMPILED_PIPELINE_DEFAULTS}
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT pipeline_id FROM swarm_pipeline_policies WHERE NOT is_paused AND NOT is_hidden AND weight <= 0;"
@@ -1213,7 +1219,8 @@ def execute_health_remediation(conn: psycopg.Connection, payload: dict[str, Any]
         actions_taken.append(f"Trimmed {trimmed} excess/loose Pending Pipeline Scout edge(s) -> Explored")
 
     def _do_rebalance_roles(only_pid: str = ""):
-        targets = [only_pid] if only_pid in COMPILED_PIPELINE_IDS else sorted(COMPILED_PIPELINE_IDS)
+        live_compiled = get_compiled_pipeline_ids(conn)
+        targets = [only_pid] if only_pid in live_compiled else sorted(live_compiled)
         tot_seeded = 0
         for pid in targets:
             r1 = scout_compiled_pipeline_frontier_nodes(conn, pid, max_seeds=6, role_filter="M1_Anchor")

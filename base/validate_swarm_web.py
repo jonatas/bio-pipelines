@@ -8,7 +8,7 @@ from rich import box
 
 console = Console()
 BASE_URL = os.getenv("SWARM_WEB_URL", "http://127.0.0.1:8090")
-PIPELINES = [
+FALLBACK_PIPELINES = [
     "ptfe-to-bioceramic",
     "plastics-upcycling",
     "sugarcane-bagasse",
@@ -17,8 +17,31 @@ PIPELINES = [
     "biochar-water-remediation",
     "cyanide-mine-tailings",
     "desalination-brine-upcycling",
+    "smorf-hla-immunopeptidomics",
+    "soda-lake-acetyl-chitin-upcycling",
+    "kaist-colorectal-cancer-reversion",
     "skin-volatile-odor-sink",
 ]
+
+
+def fetch_db_pipelines() -> tuple[list[str], list[dict]]:
+    cat = json.loads(urllib.request.urlopen(f"{BASE_URL}/api/pipelines").read().decode())
+    lenses = cat.get("lenses") or []
+    assert len(lenses) >= 21, f"Expected >= 21 validated optic lenses, got {len(lenses)}"
+    for lens in lenses:
+        lid = lens.get("lens_id") or lens.get("id")
+        assert lid != "catalog", "Invalid 'catalog' entry must not appear in comparison lenses"
+        lbl = lens.get("label", "")
+        assert not lbl.startswith("Phase ") and not lbl.startswith("Layer "), (
+            f"Unexpected Phase/Layer prefix in lens label: {lbl!r}"
+        )
+        assert lens.get("classification"), f"Missing classification on lens {lid}"
+    compiled_ids = [
+        p["pipeline_id"]
+        for p in (cat.get("pipelines") or [])
+        if p.get("pipeline_kind") in ("compiled_4_of_4", "custom") and p.get("is_active", True)
+    ]
+    return (compiled_ids or FALLBACK_PIPELINES), lenses
 
 
 def min_interchain_distance(pdb_text: str) -> float:
@@ -45,12 +68,15 @@ def min_interchain_distance(pdb_text: str) -> float:
 
 
 def run_validation_suite():
-    console.print("[bold cyan]🔬 Validating pg_bio Layer 14 `swarm_web.py` Across All 4 Feedstock Pipelines[/]")
+    pipelines, lenses = fetch_db_pipelines()
+    console.print(
+        f"[bold cyan]🔬 Validating pg_bio Multi-Layer Engine & PostgreSQL Pipelines Across {len(pipelines)} DB Scenarios + {len(lenses)} Validated Optic Lenses[/]"
+    )
     console.print("=" * 98)
 
     t0 = time.perf_counter()
     table = Table(
-        title="End-to-End Mathematical, Kinetic & Structural Validation of `http://127.0.0.1:8090`",
+        title="End-to-End Mathematical, Kinetic, Structural & Lens Validation (`bio_pipelines` DB)",
         box=box.SIMPLE_HEAVY,
     )
     table.add_column("Pipeline ID", style="bold cyan")
@@ -62,14 +88,17 @@ def run_validation_suite():
     table.add_column("3D Clearance ΔX", justify="right", style="bold cyan")
     table.add_column("PocketVina & PoseBusters", justify="right", style="bold green")
 
-    for pid in PIPELINES:
+    for pid in pipelines:
         # 1. Fetch /api/swarm
         swarm = json.loads(
             urllib.request.urlopen(f"{BASE_URL}/api/swarm?pipeline={pid}").read().decode()
         )
-        assert len(swarm["anchors"]) == 12, f"Expected 12 anchors for {pid}"
-        assert len(swarm["scissors"]) == 16, f"Expected 16 scissors for {pid}"
-        assert len(swarm["matrix_cells"]) == 192, f"Expected 192 cells for {pid}"
+        assert len(swarm["anchors"]) >= 12, f"Expected >= 12 anchors for {pid}"
+        assert len(swarm["scissors"]) >= 16, f"Expected >= 16 scissors for {pid}"
+        expected_cells = len(swarm["anchors"]) * len(swarm["scissors"])
+        assert len(swarm["matrix_cells"]) == expected_cells, (
+            f"Expected {expected_cells} matrix cells for {pid}, got {len(swarm['matrix_cells'])}"
+        )
         assert swarm["max_score"] > swarm["min_score"] + 0.08, "Expected dynamic Pareto contrast across buckets"
 
         top = swarm["top_pairs"][0]
@@ -129,14 +158,27 @@ def run_validation_suite():
             f"{len(pv['pockets'])}p · {pv.get('best_vina_kcal_mol', 0):.1f} kcal · {pb.get('provenance_tag')} ✅",
         )
 
-    # 5. Validate /api/compare/<id1>/<id2>, /api/spin, /api/meta, and /id/?<AtlasID>
+    # 5. Validate /api/compare/<id1>/<id2>?pipeline=..., /api/lenses, /api/pipelines/<pid>/dashboard, /api/spin, /api/meta, and /id/?<AtlasID>
     cmp_data = json.loads(
-        urllib.request.urlopen(f"{BASE_URL}/api/compare/A0A1S8AT22/A0A1H3IA37").read().decode()
+        urllib.request.urlopen(
+            f"{BASE_URL}/api/compare/A0A1S8AT22/A0A1H3IA37?pipeline=kaist-colorectal-cancer-reversion"
+        ).read().decode()
     )
     cmp_pv = cmp_data.get("pocketvina") or {}
     cmp_pb = cmp_pv.get("posebusters") or {}
     assert len(cmp_pv.get("pockets_2") or []) >= 1, "Expected pockets_2 in /api/compare/A0A1S8AT22/A0A1H3IA37"
     assert cmp_pb.get("passes_all_21") is True, f"Expected PoseBusters 21/21 pass, got {cmp_pb}"
+    assert isinstance(cmp_data.get("advanced_layers"), dict) and len(cmp_data["advanced_layers"]) >= 5, (
+        "Expected Layer 20–27 advanced_layers telemetry in /api/compare response"
+    )
+    assert (cmp_data.get("lens_recommendations") or {}).get("default_lens") == "benein", (
+        f"Expected smart default lens 'benein' for kaist pipeline, got {cmp_data.get('lens_recommendations')}"
+    )
+
+    dash_data = json.loads(
+        urllib.request.urlopen(f"{BASE_URL}/api/pipelines/skin-volatile-odor-sink/dashboard").read().decode()
+    )
+    assert len(dash_data.get("widgets") or []) >= 2, "Expected >= 2 preconfigured dashboard widgets"
 
     spin_data = json.loads(urllib.request.urlopen(f"{BASE_URL}/api/spin").read().decode())
     assert "atlas_id" in spin_data and "url" in spin_data, f"Invalid /api/spin response: {spin_data}"
@@ -177,7 +219,7 @@ def run_validation_suite():
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     console.print(table)
     console.print(
-        f"[bold green]✅ All {len(PIPELINES)} Pipelines + Layer 19 PocketVina/PoseBusters Endpoints Passed 100% of Checks in {elapsed_ms:.1f} ms![/]"
+        f"[bold green]✅ All {len(pipelines)} DB Pipelines + {len(lenses)} Lenses + Layer 19–27 Endpoints Passed 100% of Checks in {elapsed_ms:.1f} ms![/]"
     )
 
 

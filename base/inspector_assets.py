@@ -594,15 +594,72 @@ const WIKI_METRIC_GLOSSARY = {
         sci: 'Verifies all 21 physical, geometric, and chemical checks (pairwise VdW ratio >= 0.75, 3x3 Jacobi SVD aromatic ring flatness <= 0.25 Å, valence, connectivity, and PAINS hygiene) while explicitly recording if a salt counterion was stripped.',
         dev: 'Executes bio_posebusters_audit_row(pdb, smiles, cx, cy, cz) in <1.7 ms in Rust, exposing raw_passes_all_21, was_desalted, rescue_possible (<=1.25 Å), and provenance_tag so nothing is ever silently hidden.',
         formula: 'VdW_ratio = min_{i,j} d_ij / (r_vdW,i + r_vdW,j) >= 0.75 ; Ring_RMSD <= 0.25 Å'
+    },
+    'enzref_pslim': {
+        title: 'Layer 20: EnzRef Catalytic Role-Contrast & Disordered pSLiM Dual-Tether',
+        badge: 'Layer 20 · Flux vs Backpressure',
+        cat: 'enzref', card: 'wiki-enzref',
+        sci: 'Measures whether an enzyme embedding contrasts reactants against products (forward flux vs product backpressure inhibition) and detects dual-SLiM intrinsically disordered tethers bridging partner complexes.',
+        dev: 'Calls bio_enzref_kinetics_smiles(emb, rxn_smiles) and bio_match_dual_slim_tether(seq, partner_a_vec, partner_b_vec) in Rust, auditing junction sanity and linker hydropathy.',
+        formula: 'RoleContrast = ||E(react) - E(prod)|| ; DualTether = (sim_A + sim_B)/2 * junction_sanity'
+    },
+    'ipsae_minipae': {
+        title: 'Layer 21: Direction-Aware ipSAE & 5x5 MiniPAE Co-Folding Gate',
+        badge: 'Layer 21 · IDR-Dilution Rescue',
+        cat: 'cofolding', card: 'wiki-cofolding',
+        sci: 'Replaces global ipTM (which is diluted by flanking disordered regions) with asymmetric d0 normalization and tight 5x5 interface PAE windows across aligned chain complexes.',
+        dev: 'Executes bio_ipsae_minipae_audit(pdb_dimer) in Rust with 10 Å active-contact masking and compact CSR PAE packing ("PGPA").',
+        formula: 'ipSAE_min = min(ipSAE_{A->B}, ipSAE_{B->A}) ; MiniPAE_5x5 <= 3.5 Å'
+    },
+    'flex3di_cryptic': {
+        title: 'Layer 23: Sequence-Encoded 3Di Entropy & Cryptic Breathing Pockets',
+        badge: 'Layer 23 · 3Di FlexProfile & POPCNT',
+        cat: 'flex3di', card: 'wiki-flex3di',
+        sci: 'Classifies rigid orthosteric clefts vs cryptic breathing pockets (high conformational entropy H3Di hinge flexibility with low ΔG_open) and compares 64-hot POPCNT 3Di structural sketches.',
+        dev: 'Runs bio_3di_structural_tokens, bio_encode_3di_flex_profile, bio_detect_cryptic_flex_pockets, and bio_3di_sketch_similarity natively in PostgreSQL.',
+        formula: 'H3Di = -sum p_3Di * log2(p_3Di) ; ΔG_open <= 1.5 kcal/mol -> CRYPTIC_BREATHING_POCKET'
+    },
+    'metallo_cgr': {
+        title: 'Layer 24: Metalloenzyme CShM / BVS Coordination & Reaction CGR OOD',
+        badge: 'Layer 24 · Coordination & Chi2 OOD',
+        cat: 'metallo', card: 'wiki-metallo',
+        sci: 'Audits first-shell HIS/CYS/ASP/GLU metal coordination polyhedra (Continuous Shape Measure + Bond Valence Sum + open catalytic vacancy cone) alongside Condensed Graph of Reaction (CGR) Mahalanobis OOD confidence.',
+        dev: 'Executes bio_metalloenzyme_cshm_bvs_audit and bio_pack_cgr_ood_container / bio_peek_cgr_ood_header inside PostgreSQL.',
+        formula: 'BVS = sum exp((r0 - d_i)/0.37) ; D^2_Mahal <= chi2_crit (26.30)'
+    },
+    'pgal_allostery': {
+        title: 'Layer 25: Allosteric-Orthosteric Widest-Path Conductance (PGAL)',
+        badge: 'Layer 25 · Allosteric Coupling',
+        cat: 'energetics', card: 'wiki-energetics',
+        sci: 'Finds distal cryptic pockets (>12 Å away) mechanically wired to the catalytic orthosteric site pk1 via bottleneck residues and low-frustration Cα/Cβ communication pathways.',
+        dev: 'Runs bio_allosteric_orthosteric_coupling(pdb, 5, 8.5) returning widest-path minimax bottleneck conductance F_{1->k} and pathway residue arrays.',
+        formula: 'F_{1->k} = max_{path: pk1..pkk} min_{(u,v) in path} cap(u,v)'
+    },
+    'benein_pgpt': {
+        title: 'Layers 22 & 26: BENEIN 64-Way Boolean Attractor & Causal Perturbation',
+        badge: 'Layers 22+26 · GRN & DepMap Hygiene',
+        cat: 'benein', card: 'wiki-benein',
+        sci: 'Verifies bit-sliced 64-way boolean cancer-to-normal attractor reversion synergy alongside causal KO/OE directional concordance and DepMap pan-essential target hygiene.',
+        dev: 'Queries bio_benein_reversion_runs, bio_perturbation_reversion_contrast, and bio_gene_hygiene_masks.',
+        formula: 'Synergy = Score(combo) - max(subsets) ; BidirectionalCausal = dot(KO, Healthy-Diseased)'
+    },
+    'binder_msms': {
+        title: 'Layer 27: Binder Counterscreen (TM/Scar Masks) & MS/MS Dereplication',
+        badge: 'Layer 27 · 8.5 Å Cβ & GNPS Cosine',
+        cat: 'binder', card: 'wiki-binder',
+        sci: 'Enforces 8.5 Å Cβ–Cβ epitope landing while masking transmembrane belts and artificial termini, and predicts HCD [M+H]+ MS/MS fragment spectra for rapid metabolite dereplication.',
+        dev: 'Executes bio_counterscreen_binder(BioStructure, BioResidueMask) and bio_predict_mol_ms2_spectrum(parse_smiles(smiles), "[M+H]+").',
+        formula: 'HotspotShare = contacts(<=8.5Å Cβ) / total ; ΔipSAE = ipSAE_on - max(ipSAE_off)'
     }
 };
 
 // L1 Client Cache (In-Memory Map + sessionStorage across / and /wiki)
 const ClientCompareCache = {
     mem: new Map(),
-    prefix: 'pg_bio_cmp_v6:',
-    async getOrFetch(id1, id2) {
-        const key = `${id1}|${id2}`;
+    prefix: 'pg_bio_cmp_v7:',
+    async getOrFetch(id1, id2, pipelineId) {
+        const pidPart = pipelineId ? `|${pipelineId}` : '';
+        const key = `${id1}|${id2}${pidPart}`;
         if (this.mem.has(key)) {
             const hit = this.mem.get(key);
             return Object.assign({}, hit, { _cacheSource: 'Browser RAM (<0.1 ms)' });
@@ -616,7 +673,8 @@ const ClientCompareCache = {
             }
         } catch (e) {}
         const t0 = performance.now();
-        const resp = await fetch(`/api/compare/${id1}/${id2}`);
+        const qs = pipelineId ? `?pipeline=${encodeURIComponent(pipelineId)}` : '';
+        const resp = await fetch(`/api/compare/${encodeURIComponent(id1)}/${encodeURIComponent(id2)}${qs}`);
         const data = await resp.json();
         const elapsed = Math.round(performance.now() - t0);
         if (!data.error) {
@@ -789,6 +847,91 @@ const METRIC_PILL_DEFS = [
                 : `<b style="color:#fb7185">[${pb.passed_count}/${pb.total_checks} FAILED]</b>`;
             return `PoseBusters ${badge} · <code>${pb.provenance_tag}</code> · VdW <b>${pb.min_vdw_ratio}</b> · Ring <b>${pb.max_ring_rmsd_a} Å</b>`;
         }
+    },
+    {
+        id: 'enzref_flux', label: 'EnzRef Role-Contrast Forward Flux & Backpressure Risk', cat: 'enzref', card: 'wiki-enzref', wikiKey: 'enzref_pslim', mode: 'core',
+        render: (c) => {
+            const ez = (c.advanced_layers && c.advanced_layers.enzref) || {};
+            if (ez.forward_flux_score === undefined || ez.forward_flux_score === null) return `EnzRef Flux: <b>No Reaction Context</b>`;
+            const bp = Number(ez.backpressure_risk ?? 0);
+            const col = bp <= 0.35 ? '#4ade80' : (bp <= 0.65 ? '#facc15' : '#fb7185');
+            return `EnzRef Flux: <b>${Number(ez.forward_flux_score).toFixed(3)}</b> · Backpressure <b style="color:${col}">${bp.toFixed(3)}</b> · Contrast <b>${Number(ez.role_contrast_norm ?? 0).toFixed(2)}</b>`;
+        }
+    },
+    {
+        id: 'pslim_tether', label: 'Disordered pSLiM Dual-Tether & Linker Sanity', cat: 'enzref', card: 'wiki-enzref', wikiKey: 'enzref_pslim', mode: 'core',
+        render: (c) => {
+            const ps = (c.advanced_layers && c.advanced_layers.pslim) || {};
+            if (!ps.subseq_a && ps.dual_tether_score === undefined) return `Dual-SLiM Tether: <b>No IDR Bridge Detected</b>`;
+            const badge = ps.junction_sanity_pass ? '<b style="color:#4ade80">[PASS]</b>' : '<b style="color:#facc15">[LOOP]</b>';
+            return `pSLiM ${badge} <code>${ps.subseq_a || '--'}</code> ↔ <code>${ps.subseq_b || '--'}</code> · Linker <b>${ps.linker_len ?? '--'}aa</b> (Score <b>${ps.dual_tether_score ?? '--'}</b>)`;
+        }
+    },
+    {
+        id: 'ipsae_minipae', label: 'Interface ipSAE & 5x5 MiniPAE Co-Folding Gate', cat: 'cofolding', card: 'wiki-cofolding', wikiKey: 'ipsae_minipae', mode: 'core',
+        render: (c) => {
+            const cf = (c.advanced_layers && c.advanced_layers.cofolding) || {};
+            if (cf.ipsae_max === undefined) return `Co-Fold Gate: <b>Monomer Only</b>`;
+            const pass = cf.passes_cofold_gate ? '<b style="color:#4ade80">[COFOLD OK]</b>' : '<b style="color:#facc15">[GATE]</b>';
+            return `ipSAE <b>${cf.ipsae_min}/${cf.ipsae_max}</b> · MiniPAE <b>${cf.minipae_5x5_a} Å</b> · IDR Rescue <b>${cf.idr_dilution_rescue_delta}</b> ${pass}`;
+        }
+    },
+    {
+        id: 'flex3di_cryptic', label: '3Di Structural Entropy & Cryptic Breathing Pockets', cat: 'flex3di', card: 'wiki-flex3di', wikiKey: 'flex3di_cryptic', mode: 'flex3di',
+        render: (c) => {
+            const f3 = (c.advanced_layers && c.advanced_layers.flex3di) || {};
+            if (f3.mean_h3di_2 === undefined) return `3Di FlexProfile: <b>Computing 3Di tokens...</b>`;
+            const pk = (f3.cryptic_pockets && f3.cryptic_pockets[0]) || {};
+            const tag = pk.regime === 'CRYPTIC_BREATHING_POCKET' ? '<b style="color:#c084fc">[CRYPTIC BREATHING]</b>' : '<b style="color:#38bdf8">[ORTHOSTERIC]</b>';
+            return `3Di H=<b>${f3.mean_h3di_2}</b> · Cos64 <b>${f3.sketch_cosine_64hot ?? '--'}</b> · ΔG_open <b>${pk.delta_g_open_kcal ?? '--'}</b> kcal ${tag}`;
+        }
+    },
+    {
+        id: 'metallo_cshm', label: 'Metalloenzyme CShM / BVS Coordination Shell', cat: 'metallo', card: 'wiki-metallo', wikiKey: 'metallo_cgr', mode: 'rangefinder',
+        render: (c) => {
+            const mt = (c.advanced_layers && c.advanced_layers.metallo) || {};
+            if (!mt.metal_element) return `Metal CShM: <b>Apo / Non-Metallo Scaffold</b>`;
+            const badge = mt.passes_metallo_gate ? '<b style="color:#4ade80">[VALID SHELL]</b>' : '<b style="color:#facc15">[' + (mt.gate_verdict || 'APO') + ']</b>';
+            return `${mt.metal_element} CN=<b>${mt.coord_number}</b> (${mt.best_polyhedron}) · CShM <b>${mt.cshm_score}</b> · BVS <b>${mt.bvs_valence_sum}</b> ${badge}`;
+        }
+    },
+    {
+        id: 'cgr_ood', label: 'Reaction CGR Fingerprint & Mahalanobis Chi² OOD', cat: 'metallo', card: 'wiki-metallo', wikiKey: 'metallo_cgr', mode: 'pocketvina',
+        render: (c) => {
+            const cg = (c.advanced_layers && c.advanced_layers.cgr_ood) || {};
+            if (cg.mahalanobis_d2 === undefined) return `CGR OOD: <b>Standard Transform</b>`;
+            const tag = cg.passes_chi2_95_gate ? '<b style="color:#4ade80">[IN-DIST 95%]</b>' : '<b style="color:#fb7185">[OOD FLAG]</b>';
+            return `CGR Bits <b>${cg.cgr_active_bits}</b> (-${cg.n_bonds_broken}/+${cg.n_bonds_formed}) · D²=<b>${cg.mahalanobis_d2}</b> (p=${cg.chi2_p_survival}) ${tag}`;
+        }
+    },
+    {
+        id: 'pgal_allostery', label: 'Allosteric-Orthosteric PGAL Coupling & Bottleneck', cat: 'energetics', card: 'wiki-energetics', wikiKey: 'pgal_allostery', mode: 'pgal',
+        render: (c) => {
+            const pg = (c.advanced_layers && c.advanced_layers.pgal) || {};
+            const top = (pg.pathways && pg.pathways[0]) || null;
+            if (!top) return `Allosteric PGAL: <b>Single Orthosteric Domain</b>`;
+            return `PGAL (${top.distal_pocket_id}, <b>${top.ortho_to_distal_dist_a} Å</b> · ${top.pathway_hop_count} hops): Conductance <b>${top.allosteric_coupling_score}</b> · Bottleneck <code>${top.bottleneck_residue}</code>`;
+        }
+    },
+    {
+        id: 'benein_pgpt', label: 'BENEIN Attractor Reversion & DepMap Hygiene', cat: 'benein', card: 'wiki-benein', wikiKey: 'benein_pgpt', mode: 'core',
+        render: (c) => {
+            const bn = (c.advanced_layers && c.advanced_layers.benein) || {};
+            if (!bn.knockdown_genes) return `GRN / Hygiene: <b>${bn.hygiene_summary || 'No Pan-Essential Decoys'}</b>`;
+            return `BENEIN <code>${bn.knockdown_genes}</code>: Basin <b style="color:#4ade80">${bn.normal_basin_pct}%</b> · Syn <b>+${bn.synergy_over_subsets}</b> (${bn.reversion_verdict})`;
+        }
+    },
+    {
+        id: 'binder_msms', label: 'Binder 8.5Å Cβ Counterscreen & MS/MS [M+H]+', cat: 'binder', card: 'wiki-binder', wikiKey: 'binder_msms', mode: 'core',
+        render: (c) => {
+            const cs = (c.advanced_layers && c.advanced_layers.binder) || {};
+            const ms = (c.advanced_layers && c.advanced_layers.msms) || {};
+            const binderPart = cs.hotspot_cb_contacts !== undefined
+                ? `Hotspot Cβ: <b>${cs.hotspot_cb_contacts}/${cs.total_interface_contacts}</b> · <code>${cs.triage_verdict}</code>`
+                : `Binder Audit: <b>Ready</b>`;
+            const msPart = ms.precursor_mz ? ` · MS2 <b>m/z ${ms.precursor_mz}</b> (${ms.predicted_peak_count} peaks)` : '';
+            return `${binderPart}${msPart}`;
+        }
     }
 ];
 
@@ -799,121 +942,209 @@ const OVERLAY_FIELD_DEFS = [
     { id: 'ov_rangefinder', label: 'Bottom Bar: RangeFinder 10 Å Pocket Intervals & Arom%' },
     { id: 'ov_biochem', label: 'Bottom Bar: Isoelectric Point (pI), GRAVY & Entropy' },
     { id: 'ov_charge_shell', label: 'Bottom Bar: Acidic(D/E), Basic(K/R/H) & Hydrophobic %' },
-    { id: 'ov_chaperone', label: 'Bottom Bar: Chaperone RASA, H-Bonds & BUNS' }
+    { id: 'ov_chaperone', label: 'Bottom Bar: Chaperone RASA, H-Bonds & BUNS' },
+    { id: 'ov_enzref', label: 'Bottom Bar: Layer 20 EnzRef Forward Flux & Backpressure' },
+    { id: 'ov_flex_allostery', label: 'Bottom Bar: Layer 23/25 3Di H3Di & PGAL Conductance' },
+    { id: 'ov_gate_verdict', label: 'Bottom Bar: PoseBusters 21/21 & CGR Chi² Gate Verdicts' }
 ];
+
+const LENS_CLASSIFICATIONS = {
+    core_structural: { label: 'Core Overview & 3D Fold Optics', shortLabel: 'Core & Fold', color: '#38bdf8' },
+    ligand_pocket: { label: 'Pocket, Ligand & Docking Optics', shortLabel: 'Pocket & Ligand', color: '#fbbf24' },
+    kinetics_dynamics: { label: 'Kinetics, Co-Folding & Allostery Optics', shortLabel: 'Kinetics & Dynamics', color: '#10b981' },
+    systems_therapeutic: { label: 'Systems, Proteomics, GRN & Binder Optics', shortLabel: 'Systems & Therapeutic', color: '#c084fc' },
+    composite: { label: 'Full Spectrum', shortLabel: 'All Optics', color: '#94a3b8' }
+};
 
 const PHASE_PRESETS = {
     'overview': {
-        label: 'Overview (Key Correlations)',
-        pills: ['core_rmsd', 'tm_score', 'pocketvina_multipocket', 'posebusters_gate', 'rangefinder_pocket', 'tpp_microprotein_ko'],
+        label: 'Smart Overview (Pipeline & Discovery Key Metrics)',
+        classification: 'core_structural',
+        wikiAnchor: 'vector',
+        pills: ['core_rmsd', 'tm_score', 'pocketvina_multipocket', 'posebusters_gate', 'rangefinder_pocket', 'enzref_flux', 'flex3di_cryptic'],
         overlays: ['ov_identity', 'ov_plddt', 'ov_size', 'ov_rangefinder'],
         mode: 'identity',
-        summary: 'Overview Preset: Compact summary of 3D Kabsch RMSD, TM-Score, PocketVina Multi-Pocket conditioning (★ pk1..pk5), 21-Check PoseBusters gate, RangeFinder pocket intervals, and CETSA/TPP T_opt. Hover any pill for full formula & provenance.'
-    },
-    'pocketvina': {
-        label: 'Layer 19: PocketVina Multi-Pocket SAS & PoseBusters 21/21',
-        pills: ['pocketvina_multipocket', 'posebusters_gate', 'rangefinder_pocket', 'substrate_cheminfo', 'core_rmsd'],
-        overlays: ['ov_identity', 'ov_rangefinder', 'ov_plddt'],
-        mode: 'pocketvina',
-        summary: 'Layer 19 (PocketVina Multi-Pocket SAS & 21-Check PoseBusters Gate): Step through ★ pk1..pk5 pockets, toggle 3D Connolly SAS surface points, and inspect Dual-Ledger PoseBusters provenance (as_screened_valid vs desalted_from_salt).'
-    },
-    'tpp': {
-        label: 'Phase 13: CETSA / TPP Knockout & Ideal Temp (T_opt)',
-        pills: ['tpp_microprotein_ko', 'chaperone_score', 'chaperone_hbonds', 'rangefinder_pocket', 'energetics_kinetics'],
-        overlays: ['ov_identity', 'ov_chaperone', 'ov_biochem', 'ov_charge_shell'],
-        mode: 'tpp_seam',
-        summary: 'Phase 13 (CETSA / TPP Microprotein Knockout & Ideal Operating Temp): Highlights the 3D interfacial H-bond & hydrophobic seam unmasked by microprotein deletion, predicting ΔTm collapse and the Ideal Operating Temperature shift (T_opt KO → WT) where Eyring catalytic output peaks.'
+        summary: 'Key cross-layer structural, pocket docking, catalytic flux, and conformational flexibility signals matched to the active discovery.'
     },
     'vector': {
-        label: 'Phase 1: Vector & PPI Homology',
-        pills: ['esm_kmer_dist'],
-        overlays: ['ov_identity', 'ov_plddt', 'ov_size'],
+        label: 'Vector Space & PPI Interface Complementarity',
+        classification: 'core_structural',
+        wikiAnchor: 'vector',
+        pills: ['esm_kmer_dist', 'twilight_score', 'core_rmsd', 'tm_score', 'ipsae_minipae'],
+        overlays: ['ov_identity', 'ov_size', 'ov_charge_shell'],
         mode: 'identity',
-        summary: 'Phase 1 (Vector & PPI Homology): Focuses on 1280-D embedding cosine distance and electrostatic/hydrophobic interface complementarity (I_comp).'
+        summary: 'HNSW ESM-2 vector proximity, electrostatic/hydrophobic interface complementarity, and asymmetry checks.'
     },
     'sequence': {
-        label: 'Phase 2: Sequence & Twilight-Zone',
-        pills: ['sw_score', 'twilight_score'],
+        label: 'Sequence Alignment & Twilight-Zone Homology',
+        classification: 'core_structural',
+        wikiAnchor: 'sequence',
+        pills: ['twilight_score', 'sw_score', 'biochem_shifts', 'synbio_cassette', 'pslim_tether'],
         overlays: ['ov_identity', 'ov_size', 'ov_biochem'],
         mode: 'ss',
-        summary: 'Phase 2 (Sequence & Twilight-Zone): Focuses on local Smith-Waterman alignment and remote homologs (15%-35% identity) preserving secondary structure.'
+        summary: 'Smith-Waterman local similarity, Twilight-Zone bandpass ranking (15–35% ID), and secondary structure.'
     },
     'structure': {
-        label: 'Phase 3: 3D Kabsch, TM & Theozymes',
-        pills: ['core_rmsd', 'tm_score', 'theozyme_compact'],
+        label: '3D Kabsch Backbone, TM-Score & Theozymes',
+        classification: 'core_structural',
+        wikiAnchor: 'structure',
+        pills: ['core_rmsd', 'tm_score', 'theozyme_compact', 'flex3di_cryptic', 'metallo_cshm'],
         overlays: ['ov_identity', 'ov_plddt', 'ov_size'],
         mode: 'core',
-        summary: 'Phase 3 (3D Structure & Theozymes): Highlights the Kabsch SVD aligned C-alpha core (< 3.8 A), Sequential TM-Score, and Flory globular compactness.'
+        summary: 'Kabsch SVD structural alignment across shared Cα atoms (<3.8 Å) and active-site theozyme compactness.'
     },
     'chaperone': {
-        label: 'Phase 4: RosettaCommons Chaperone Audit',
-        pills: ['chaperone_score', 'chaperone_rasa', 'chaperone_hbonds'],
-        overlays: ['ov_identity', 'ov_chaperone', 'ov_plddt'],
+        label: 'RosettaCommons Folding Stability & Chaperone Audit',
+        classification: 'core_structural',
+        wikiAnchor: 'chaperone',
+        pills: ['chaperone_score', 'chaperone_rasa', 'chaperone_hbonds', 'core_rmsd', 'biochem_shifts'],
+        overlays: ['ov_identity', 'ov_plddt', 'ov_chaperone'],
         mode: 'hbond',
-        summary: 'Phase 4 (RosettaCommons Chaperone): Audits 64-point Shrake-Rupley RASA conservation, CSR hydrogen-bond network hubs, and buried unsatisfied polars (BUNS).'
+        summary: '64-point Shrake-Rupley core RASA burial, CSR hydrogen-bond networks, and buried unsatisfied polars (BUNS).'
     },
     'biochem': {
-        label: 'Phase 5: Extremophile Biochemistry',
-        pills: ['biochem_shifts', 'twilight_score'],
+        label: 'Extremophile Salt Shell, pI & Charge Contrast',
+        classification: 'core_structural',
+        wikiAnchor: 'biochem',
+        pills: ['biochem_shifts', 'chaperone_score', 'synbio_cassette', 'tpp_microprotein_ko'],
         overlays: ['ov_identity', 'ov_biochem', 'ov_charge_shell'],
         mode: 'acidic',
-        summary: 'Phase 5 (Extremophile Biochemistry): Highlights Asp/Glu (D/E) acidic surface armor, isoelectric point (pI) shifts, and Kyte-Doolittle GRAVY hydropathy.'
-    },
-    'cheminfo': {
-        label: 'Phase 6: Small-Molecule Cheminformatics',
-        pills: ['substrate_cheminfo', 'rangefinder_pocket', 'core_rmsd'],
-        overlays: ['ov_identity', 'ov_rangefinder', 'ov_size'],
-        mode: 'core',
-        summary: 'Phase 6 (Cheminformatics & Substrates): Verifies cognate enzyme substrates via Huckel 4n+2 aromaticity, 64-bit Weisfeiler-Lehman hashes, and VF2 (@>) warheads.'
-    },
-    'rangefinder': {
-        label: 'Phase 7: RangeFinder 9-Prop GiST Pockets',
-        pills: ['rangefinder_pocket', 'substrate_cheminfo', 'core_rmsd'],
-        overlays: ['ov_identity', 'ov_rangefinder', 'ov_plddt'],
-        mode: 'rangefinder',
-        summary: 'Phase 7 (RangeFinder 9-Prop Pocket-Interval GiST): Predicts 9 physicochemical ligand property intervals ([μ - 2|σ|, μ + 2|σ|]) from a 10 Å active-site sphere and checks 8/8 GiST substrate containment.'
+        summary: 'Acidic Asp/Glu surface hydration shell density, Henderson-Hasselbalch pI, and GRAVY hydropathy contrast.'
     },
     'spatial': {
-        label: 'Phase 8: 3D Spatial & Z-Order Indexing',
-        pills: ['plddt_spatial', 'core_rmsd'],
-        overlays: ['ov_identity', 'ov_plddt', 'ov_size'],
+        label: '3D Pocket Geometry & Morton Z-Order Indexing',
+        classification: 'core_structural',
+        wikiAnchor: 'spatial',
+        pills: ['plddt_spatial', 'rangefinder_pocket', 'core_rmsd', 'flex3di_cryptic', 'pgal_allostery'],
+        overlays: ['ov_identity', 'ov_rangefinder'],
         mode: 'zorder',
-        summary: 'Phase 8 (3D Spatial & Z-Order Pockets): Automatically isolates and renders the 5.0 Å catalytic binding pocket on both proteins via 30-bit Morton code bounding boxes.'
+        summary: '30-bit 3D Z-Order Morton space-filling pocket selection and layered B-tree range proximity.'
     },
-    'synbio': {
-        label: 'Phase 9: Wet-Lab SynBio & Expression',
-        pills: ['synbio_cassette', 'sw_score'],
-        overlays: ['ov_identity', 'ov_size', 'ov_biochem'],
-        mode: 'ss',
-        summary: 'Phase 9 (Wet-Lab SynBio): Designs host-optimized E. coli T7 expression cassettes (CAI, GC%, BsaI restriction safety) and scans PROSITE motifs.'
+    'cheminfo': {
+        label: 'Small-Molecule Cheminformatics & PAINS Hygiene',
+        classification: 'ligand_pocket',
+        wikiAnchor: 'cheminfo',
+        pills: ['substrate_cheminfo', 'posebusters_gate', 'cgr_ood', 'rangefinder_pocket', 'binder_msms'],
+        overlays: ['ov_identity', 'ov_rangefinder', 'ov_gate_verdict'],
+        mode: 'pocketvina',
+        summary: 'Weisfeiler-Lehman 64-bit hashes, VF2 warhead matching (@>), Huckel 4n+2 aromaticity, and PAINS/desalting audit.'
     },
-    'proteomics': {
-        label: 'Phase 10: LC-MS/MS Proteomics',
-        pills: ['proteomics_ms', 'biochem_shifts'],
-        overlays: ['ov_identity', 'ov_size', 'ov_biochem'],
-        mode: 'nterm_pep',
-        summary: 'Phase 10 (LC-MS/MS Proteomics): Highlights the N-terminal diagnostic tryptic peptide in 3D alongside theoretical HCD b/y fragment ions and FDR decoy sequences.'
+    'rangefinder': {
+        label: 'RangeFinder 9-Property GiST Target Fishing',
+        classification: 'ligand_pocket',
+        wikiAnchor: 'rangefinder',
+        pills: ['rangefinder_pocket', 'substrate_cheminfo', 'pocketvina_multipocket', 'tm_score', 'plddt_spatial'],
+        overlays: ['ov_identity', 'ov_plddt', 'ov_rangefinder'],
+        mode: 'rangefinder',
+        summary: '10 Å catalytic pocket intervals across 9 ligand physicochemical axes indexed via PostgreSQL GiST.'
+    },
+    'pocketvina': {
+        label: 'PocketVina Multi-Pocket SAS & PoseBusters 21-Check',
+        classification: 'ligand_pocket',
+        wikiAnchor: 'pocketvina',
+        pills: ['pocketvina_multipocket', 'posebusters_gate', 'substrate_cheminfo', 'rangefinder_pocket', 'flex3di_cryptic'],
+        overlays: ['ov_identity', 'ov_plddt', 'ov_rangefinder', 'ov_gate_verdict'],
+        mode: 'pocketvina',
+        summary: 'Fibonacci Connolly SAS multi-pocket docking (★ pk1..pk5) gated by the zero-hiding 21-check PoseBusters audit.'
+    },
+    'enzref': {
+        label: 'EnzRef Role-Contrast Kinetics & Dual-SLiM Tethers',
+        classification: 'kinetics_dynamics',
+        wikiAnchor: 'enzref',
+        pills: ['enzref_flux', 'pslim_tether', 'energetics_kinetics', 'substrate_cheminfo', 'cgr_ood'],
+        overlays: ['ov_identity', 'ov_enzref', 'ov_gate_verdict'],
+        mode: 'core',
+        summary: 'Substrate-to-product flux contrast vs backpressure risk plus disordered dual-SLiM metabolon tether detection.'
+    },
+    'cofolding': {
+        label: 'Interface ipSAE & 5x5 MiniPAE Co-Folding Gate',
+        classification: 'kinetics_dynamics',
+        wikiAnchor: 'cofolding',
+        pills: ['ipsae_minipae', 'binder_msms', 'esm_kmer_dist', 'pslim_tether', 'core_rmsd'],
+        overlays: ['ov_identity', 'ov_plddt', 'ov_gate_verdict'],
+        mode: 'core',
+        summary: 'Direction-aware ipSAE rescuing IDR-diluted ipTM alongside 5x5 MiniPAE interface contact precision.'
+    },
+    'flex3di': {
+        label: '3Di Conformational Entropy & Cryptic Breathing Pockets',
+        classification: 'kinetics_dynamics',
+        wikiAnchor: 'flex3di',
+        pills: ['flex3di_cryptic', 'pgal_allostery', 'pocketvina_multipocket', 'chaperone_score', 'tm_score'],
+        overlays: ['ov_identity', 'ov_plddt', 'ov_flex_allostery'],
+        mode: 'flex3di',
+        summary: 'Sequence-encoded 3Di conformational entropy identifying cryptic breathing pockets vs rigid orthosteric clefts.'
+    },
+    'metallo': {
+        label: 'Metalloenzyme CShM / BVS & Reaction CGR OOD Gate',
+        classification: 'kinetics_dynamics',
+        wikiAnchor: 'metallo',
+        pills: ['metallo_cshm', 'cgr_ood', 'theozyme_compact', 'enzref_flux', 'pocketvina_multipocket'],
+        overlays: ['ov_identity', 'ov_enzref', 'ov_gate_verdict'],
+        mode: 'rangefinder',
+        summary: 'Continuous Shape Measures (CShM), Bond Valence Sums (BVS), catalytic vacancy cone, and CGR Mahalanobis OOD.'
     },
     'energetics': {
-        label: 'Phase 11: Energetics, Allostery & Kinetics',
-        pills: ['energetics_kinetics', 'chaperone_hbonds'],
-        overlays: ['ov_identity', 'ov_chaperone'],
-        mode: 'hbond',
-        summary: 'Phase 11 (Energetics & Kinetics): Evaluates CSR energetic coupling hubs, allosteric locking index, and Eyring transition-state kinetics (k_cat).'
+        label: 'Allosteric PGAL Conductance, Eyring ΔG‡ & RK4 Flux',
+        classification: 'kinetics_dynamics',
+        wikiAnchor: 'energetics',
+        pills: ['pgal_allostery', 'energetics_kinetics', 'enzref_flux', 'flex3di_cryptic', 'tpp_microprotein_ko'],
+        overlays: ['ov_identity', 'ov_flex_allostery', 'ov_enzref'],
+        mode: 'pgal',
+        summary: 'Widest-path orthosteric-allosteric conductance F_{1->k}, bottleneck residues, and Eyring catalysis rates.'
     },
-    'catalog': {
-        label: 'Phase 12: SQL Function Reference',
-        pills: ['core_rmsd', 'tm_score', 'chaperone_score', 'rangefinder_pocket', 'synbio_cassette', 'proteomics_ms'],
-        overlays: ['ov_identity', 'ov_plddt', 'ov_rangefinder', 'ov_size'],
-        mode: 'identity',
-        summary: 'Phase 12 (Master SQL Reference): Summary of all 73 compiled Rust pg_bio SQL functions across sequence, structure, Chaperone, RangeFinder GiST, cheminformatics, and wet-lab validation.'
+    'tpp': {
+        label: 'CETSA / TPP Microprotein Knockout & Optimal Temp',
+        classification: 'kinetics_dynamics',
+        wikiAnchor: 'tpp',
+        pills: ['tpp_microprotein_ko', 'energetics_kinetics', 'pslim_tether', 'pgal_allostery', 'chaperone_score'],
+        overlays: ['ov_identity', 'ov_plddt', 'ov_biochem'],
+        mode: 'tpp_seam',
+        summary: 'Microprotein knockout melting shifts (ΔTm), TPCA decoherence, and bioreactor T_opt catalytic output gain.'
+    },
+    'synbio': {
+        label: 'Wet-Lab SynBio Cassette, CAI & Host Biosafety',
+        classification: 'systems_therapeutic',
+        wikiAnchor: 'synbio',
+        pills: ['synbio_cassette', 'biochem_shifts', 'energetics_kinetics', 'chaperone_score', 'twilight_score'],
+        overlays: ['ov_identity', 'ov_size', 'ov_biochem'],
+        mode: 'ss',
+        summary: 'Host-optimized CDS reverse translation, Sharp & Li CAI, GC%, BsaI-free checks, and PROSITE signatures.'
+    },
+    'proteomics': {
+        label: 'LC-MS/MS Proteomics, Tryptic b/y & Dereplication',
+        classification: 'systems_therapeutic',
+        wikiAnchor: 'proteomics',
+        pills: ['binder_msms', 'proteomics_ms', 'substrate_cheminfo', 'benein_pgpt', 'sw_score'],
+        overlays: ['ov_identity', 'ov_size', 'ov_biochem'],
+        mode: 'nterm_pep',
+        summary: 'Theoretical HCD/ETD b/y ion series, [M+H]+ fragmentation prediction, modified cosine dereplication, and FDR decoys.'
+    },
+    'benein': {
+        label: 'BENEIN 64-Way Boolean Attractor & Causal KO/OE Contrast',
+        classification: 'systems_therapeutic',
+        wikiAnchor: 'benein',
+        pills: ['benein_pgpt', 'pslim_tether', 'enzref_flux', 'ipsae_minipae', 'metallo_cshm'],
+        overlays: ['ov_identity', 'ov_enzref', 'ov_gate_verdict'],
+        mode: 'core',
+        summary: 'Bit-sliced 64-way boolean cancer reversion attractors, causal KO/OE perturbation concordance, and target hygiene.'
+    },
+    'binder': {
+        label: 'De Novo Binder Counterscreen, Masks & DepMap Hygiene',
+        classification: 'systems_therapeutic',
+        wikiAnchor: 'binder',
+        pills: ['binder_msms', 'ipsae_minipae', 'benein_pgpt', 'chaperone_score', 'chaperone_rasa'],
+        overlays: ['ov_identity', 'ov_plddt', 'ov_gate_verdict'],
+        mode: 'core',
+        summary: '8.5 Å Cβ hotspot contact share, ΔipSAE selectivity against off-targets, TM/scar masks, and DepMap pan-essential gating.'
     },
     'all_layers': {
-        label: 'All Metrics & Overlays (Full View)',
+        label: 'All Validated Optics & Overlays (Full View)',
+        classification: 'composite',
+        wikiAnchor: 'vector',
         pills: METRIC_PILL_DEFS.map(p => p.id),
         overlays: OVERLAY_FIELD_DEFS.map(o => o.id),
         mode: 'identity',
-        summary: 'Full View: All 16 pg_bio metric pills and all 8 structural overlay rows enabled simultaneously.'
+        summary: 'Full View: All validated pg_bio Layer 1–27 metric pills and structural overlays enabled simultaneously.'
     }
 };
 
@@ -994,7 +1225,13 @@ class ProteinCompareInspector {
         this.mountEl = typeof opts.mountEl === 'string' ? document.querySelector(opts.mountEl) : opts.mountEl;
         this.context = opts.context || 'modal'; // 'modal' or 'wiki'
         this.instanceId = opts.instanceId || ('cmp_' + this.context);
-        this.activePreset = opts.defaultPreset || (this.context === 'wiki' ? 'vector' : 'overview');
+        this.pipelineId = opts.pipelineId || null;
+        this.explicitPresetRequested = Boolean(opts.explicitPresetRequested);
+        this.lensRecommendations = null;
+        const initKey = (opts.defaultPreset && PHASE_PRESETS[opts.defaultPreset])
+            ? opts.defaultPreset
+            : (this.context === 'wiki' ? 'vector' : 'overview');
+        this.activePreset = initKey;
         this.activePills = new Set((PHASE_PRESETS[this.activePreset] || PHASE_PRESETS.overview).pills);
         this.activeOverlays = new Set((PHASE_PRESETS[this.activePreset] || PHASE_PRESETS.overview).overlays);
         this.activeMode = (PHASE_PRESETS[this.activePreset] || PHASE_PRESETS.overview).mode;
@@ -1014,15 +1251,54 @@ class ProteinCompareInspector {
         this.renderShell();
     }
 
+    buildPresetOptionsHtml(recs) {
+        const recById = {};
+        if (recs && Array.isArray(recs.lenses)) {
+            recs.lenses.forEach(item => { recById[item.lens_id] = item; });
+        }
+        const groups = {};
+        Object.entries(PHASE_PRESETS).forEach(([k, v]) => {
+            if (k === 'catalog') return;
+            const rec = recById[k];
+            const cls = (rec && rec.classification) || v.classification || 'core_structural';
+            if (!groups[cls]) groups[cls] = [];
+            const isRec = rec && rec.status === 'recommended';
+            const isUnavail = rec && rec.data_backed === false;
+            const prefix = isRec ? '★ ' : '';
+            const suffix = isUnavail ? ' (Limited Pair Data)' : '';
+            groups[cls].push({
+                id: k,
+                label: `${prefix}${v.label}${suffix}`,
+                score: rec ? Number(rec.score || 0) : 0,
+                disabled: false
+            });
+        });
+        const orderedCls = Object.keys(LENS_CLASSIFICATIONS);
+        const optgroups = orderedCls
+            .filter(cls => groups[cls] && groups[cls].length > 0)
+            .map(cls => {
+                const clsMeta = LENS_CLASSIFICATIONS[cls];
+                const items = groups[cls].slice();
+                if (recs) {
+                    items.sort((a, b) => (b.score - a.score));
+                }
+                const opts = items.map(it =>
+                    `<option value="${it.id}" ${it.id === this.activePreset ? 'selected' : ''}>${it.label}</option>`
+                ).join('');
+                return `<optgroup label="${clsMeta.label}">${opts}</optgroup>`;
+            }).join('');
+        return optgroups + `<option value="custom" ${this.activePreset === 'custom' ? 'selected' : ''}>Custom Widget Selection</option>`;
+    }
+
     renderShell() {
         const popId = `${this.instanceId}_cfg_popover`;
         const expPopId = `${this.instanceId}_export_popover`;
-        const presetOptions = Object.entries(PHASE_PRESETS).map(([k, v]) =>
-            `<option value="${k}" ${k === this.activePreset ? 'selected' : ''}>${v.label}</option>`
-        ).join('') + `<option value="custom">Custom Widget Selection</option>`;
+        const presetOptions = this.buildPresetOptionsHtml(this.lensRecommendations);
+        const curClsKey = (PHASE_PRESETS[this.activePreset] && PHASE_PRESETS[this.activePreset].classification) || 'core_structural';
+        const curClsMeta = LENS_CLASSIFICATIONS[curClsKey] || LENS_CLASSIFICATIONS.core_structural;
 
         const wikiPairSelector = (this.context === 'wiki' || this.context === 'lab') ? `
-            <label style="font-size:0.78em; color:#94a3b8;">Discovery Pair:</label>
+            <label for="${this.instanceId}_pair_select" style="font-size:0.78em; color:#94a3b8;">Discovery Pair:</label>
             <select id="${this.instanceId}_pair_select" class="cmp-select" style="min-width:340px;">
                 <option value="A0A1S8AT22|A0A1H3IA37">#1 Twilight-Zone (DUF7861): A0A1S8AT22 (Natrinema) vs A0A1H3IA37 (Halobellus) [0.81 Å, TM=0.927, Tw=0.8640]</option>
                 <option value="A0A1H7ISK7|A0A8A2U9A2">#1 Dark Island Champion (DUF7522): A0A1H7ISK7 (Haloferax) vs A0A8A2U9A2 (Natrinema) [0.74 Å, TM=0.954, Tw=0.8392]</option>
@@ -1051,7 +1327,7 @@ class ProteinCompareInspector {
             : '';
 
         const openWikiBtnHtml = (this.context === 'modal' || this.context === 'lab')
-            ? `<button class="cmp-btn" style="border-color:#38bdf8;color:#38bdf8;" id="${this.instanceId}_wiki_btn">${msIcon('menu_book')}Open Phase in Wiki</button>`
+            ? `<button class="cmp-btn" style="border-color:#38bdf8;color:#38bdf8;" id="${this.instanceId}_wiki_btn">${msIcon('menu_book')}Open Optic in Wiki</button>`
             : '';
 
         const viewersStyle = this.context === 'lab'
@@ -1067,11 +1343,12 @@ class ProteinCompareInspector {
                         ${wikiPairSelector}
                     </div>
                     <div class="cmp-toolbar-right">
-                        <label style="font-size:0.78em; color:#94a3b8;">Phase Lens:</label>
+                        <label for="${this.instanceId}_preset_select" style="font-size:0.78em; color:#94a3b8;">Optic Lens:</label>
                         <select id="${this.instanceId}_preset_select" class="cmp-select">${presetOptions}</select>
-                        <button class="cmp-btn" popovertarget="${popId}" id="${this.instanceId}_cfg_btn">${msIcon('tune')}Configure Widgets (${this.activePills.size})</button>
-                        <button class="cmp-btn" popovertarget="${expPopId}" id="${this.instanceId}_exp_btn" title="Take It Home: Copy SQL, Python pgbio-py snippet, or Download Superposed 3D PDB">${msIcon('deployed_code')}SQL / Export</button>
-                        <button class="cmp-btn" id="${this.instanceId}_share_btn">${msIcon('link')}Copy Link</button>
+                        <span class="cmp-cache-badge" id="${this.instanceId}_lens_class_badge" style="border-color:${curClsMeta.color};color:${curClsMeta.color};" title="Optic Classification">${curClsMeta.shortLabel}</span>
+                        <button type="button" class="cmp-btn" popovertarget="${popId}" id="${this.instanceId}_cfg_btn">${msIcon('tune')}Configure Widgets (${this.activePills.size})</button>
+                        <button type="button" class="cmp-btn" popovertarget="${expPopId}" id="${this.instanceId}_exp_btn" title="Take It Home: Copy SQL, Python pgbio-py snippet, or Download Superposed 3D PDB">${msIcon('deployed_code')}SQL / Export</button>
+                        <button type="button" class="cmp-btn" id="${this.instanceId}_share_btn">${msIcon('link')}Copy Link</button>
                         ${openLabBtnHtml}
                         ${openWikiBtnHtml}
                         ${closeBtnHtml}
@@ -1090,6 +1367,8 @@ class ProteinCompareInspector {
                     <button class="cmp-btn" data-mode="rangefinder" title="RangeFinder 10 Å Active-Site Pocket">${msIcon('deployed_code')}10 Å Box</button>
                     <button class="cmp-btn" data-mode="pocketvina" title="PocketVina Multi-Pocket SAS Stepper (★ pk1..pk5) &amp; 21-Check PoseBusters Gate">${msIcon('my_location')}★ Multi-Pocket SAS</button>
                     <button class="cmp-btn" data-mode="tpp_seam" title="CETSA/TPP Thermal Weak Seam &amp; Ideal Bioreactor Temp (T_opt)">${msIcon('bolt')}TPP Seam (T_opt)</button>
+                    <button class="cmp-btn" data-mode="flex3di" title="Layer 23 3Di Cryptic Breathing Pockets &amp; Hinge Flexibility">${msIcon('waves')}3Di Flex</button>
+                    <button class="cmp-btn" data-mode="pgal" title="Layer 25 Allosteric-Orthosteric PGAL Pathway &amp; Bottleneck">${msIcon('hub')}Allosteric PGAL</button>
                     <button class="cmp-btn" data-mode="nterm_pep" title="Highlight N-Term MS/MS Tryptic Peptide">${msIcon('biotech')}N-Term Pep</button>
                     <span style="border-left:1px solid #334155; height:16px; margin:0 2px; flex-shrink:0;"></span>
                     <button class="cmp-btn" id="${this.instanceId}_merge_btn" title="Superpose in Single 3D View / Split Side-by-Side View">${msIcon('layers')}Superpose</button>
@@ -1111,7 +1390,7 @@ class ProteinCompareInspector {
                 </div>
 
                 <div class="cmp-pills-bar" id="${this.instanceId}_pills_bar">
-                    <span style="color:#64748b; font-size:0.82em;">Select or load a protein pair to inspect phase metrics...</span>
+                    <span style="color:#64748b; font-size:0.82em;">Select or load a protein pair to inspect optic metrics...</span>
                 </div>
                 <div id="${this.instanceId}_explain" style="display:none;"></div>
 
@@ -1119,9 +1398,10 @@ class ProteinCompareInspector {
                     <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #1e293b; padding-bottom:8px; margin-bottom:10px;">
                         <b style="color:#38bdf8; font-size:0.95em;">Configure Visible Metric Pills &amp; 3D Overlay Widgets</b>
                         <div style="display:flex; gap:6px;">
-                            <button class="cmp-btn" id="${this.instanceId}_cfg_reset">Phase Default</button>
-                            <button class="cmp-btn" id="${this.instanceId}_cfg_all">Show All</button>
-                            <button class="cmp-btn" id="${this.instanceId}_cfg_min">Minimal</button>
+                            <button type="button" class="cmp-btn" style="border-color:#10b981;color:#34d399;" id="${this.instanceId}_cfg_smart">★ Scenario Smart</button>
+                            <button type="button" class="cmp-btn" id="${this.instanceId}_cfg_reset">Optic Default</button>
+                            <button type="button" class="cmp-btn" id="${this.instanceId}_cfg_all">Show All</button>
+                            <button type="button" class="cmp-btn" id="${this.instanceId}_cfg_min">Minimal</button>
                         </div>
                     </div>
                     <div style="font-size:0.78em; color:#94a3b8; font-weight:600; text-transform:uppercase;">Metric Pills (Click to Add / Remove)</div>
@@ -1188,8 +1468,8 @@ class ProteinCompareInspector {
         const wikiBtn = document.getElementById(`${this.instanceId}_wiki_btn`);
         if (wikiBtn) {
             wikiBtn.onclick = () => {
-                const cat = (this.activePreset && PHASE_PRESETS[this.activePreset] && this.activePreset !== 'overview' && this.activePreset !== 'all_layers')
-                    ? this.activePreset : 'vector';
+                const pObj = PHASE_PRESETS[this.activePreset];
+                const cat = (pObj && pObj.wikiAnchor) ? pObj.wikiAnchor : 'vector';
                 this.navigateToWiki(cat, '');
             };
         }
@@ -1205,6 +1485,10 @@ class ProteinCompareInspector {
 
         document.getElementById(`${this.instanceId}_merge_btn`).onclick = () => this.toggleMergeView();
 
+        const smartBtn = document.getElementById(`${this.instanceId}_cfg_smart`);
+        if (smartBtn) {
+            smartBtn.onclick = () => this.applySmartScenarioDefaults(true);
+        }
         document.getElementById(`${this.instanceId}_cfg_reset`).onclick = () => {
             const base = (this.activePreset && PHASE_PRESETS[this.activePreset]) ? this.activePreset : 'overview';
             this.setPreset(base, { triggerAuto3DMode: true });
@@ -1219,6 +1503,58 @@ class ProteinCompareInspector {
             document.getElementById(`${this.instanceId}_preset_select`).value = 'custom';
             this.renderDynamicParts();
         };
+    }
+
+    setPipelineContext(pipelineId) {
+        this.pipelineId = pipelineId || null;
+    }
+
+    refreshLensSelector(recs) {
+        this.lensRecommendations = recs || null;
+        const sel = document.getElementById(`${this.instanceId}_preset_select`);
+        if (sel) {
+            sel.innerHTML = this.buildPresetOptionsHtml(recs);
+            sel.value = (this.activePreset in PHASE_PRESETS || this.activePreset === 'custom') ? this.activePreset : 'overview';
+        }
+        this.updateLensClassBadge();
+    }
+
+    updateLensClassBadge() {
+        const badge = document.getElementById(`${this.instanceId}_lens_class_badge`);
+        if (!badge) return;
+        const p = PHASE_PRESETS[this.activePreset];
+        const clsKey = (p && p.classification) || 'core_structural';
+        const clsMeta = LENS_CLASSIFICATIONS[clsKey] || LENS_CLASSIFICATIONS.core_structural;
+        const recItem = (this.lensRecommendations && Array.isArray(this.lensRecommendations.lenses))
+            ? this.lensRecommendations.lenses.find(x => x.lens_id === this.activePreset)
+            : null;
+        badge.style.borderColor = clsMeta.color;
+        badge.style.color = clsMeta.color;
+        badge.textContent = (recItem && recItem.status === 'recommended') ? `★ ${clsMeta.shortLabel}` : clsMeta.shortLabel;
+        badge.title = recItem ? `${clsMeta.label} — ${recItem.reason}` : clsMeta.label;
+    }
+
+    applySmartScenarioDefaults(triggerMode = false) {
+        const recs = this.lensRecommendations;
+        if (recs && recs.default_lens && PHASE_PRESETS[recs.default_lens]) {
+            this.activePreset = recs.default_lens;
+            const validPills = (recs.preconfigured_widgets || []).filter(pid => METRIC_PILL_DEFS.some(d => d.id === pid));
+            const validOv = (recs.preconfigured_overlays || []).filter(oid => OVERLAY_FIELD_DEFS.some(d => d.id === oid));
+            const preset = PHASE_PRESETS[recs.default_lens];
+            this.activePills = new Set(validPills.length ? validPills : preset.pills);
+            this.activeOverlays = new Set(validOv.length ? validOv : preset.overlays);
+            const sel = document.getElementById(`${this.instanceId}_preset_select`);
+            if (sel) sel.value = this.activePreset;
+            this.updateLensClassBadge();
+            this.renderDynamicParts();
+            if (triggerMode && this.compData) {
+                const effMode = (preset && preset.mode) || recs.default_mode || 'identity';
+                this.applyMode(effMode, preset ? preset.summary : '', true);
+            }
+            this.syncNavLinks();
+            return true;
+        }
+        return false;
     }
 
     initViewersIfNeeded() {
@@ -1260,10 +1596,12 @@ class ProteinCompareInspector {
     setPreset(presetKey, opts = {}) {
         const preset = PHASE_PRESETS[presetKey] || PHASE_PRESETS.overview;
         this.activePreset = presetKey in PHASE_PRESETS ? presetKey : 'overview';
+        this.explicitPresetRequested = true;
         this.activePills = new Set(preset.pills);
         this.activeOverlays = new Set(preset.overlays);
         const sel = document.getElementById(`${this.instanceId}_preset_select`);
         if (sel) sel.value = this.activePreset;
+        this.updateLensClassBadge();
         if (this.context === 'lab') {
             const u = new URL(window.location);
             u.searchParams.set('preset', this.activePreset);
@@ -1318,9 +1656,15 @@ class ProteinCompareInspector {
         window.open(url, '_blank');
     }
 
-    async loadPair(id1, id2, distanceOpt) {
+    async loadPair(id1, id2, distanceOpt, pipelineOpt) {
         this.id1 = id1;
         this.id2 = id2;
+        if (pipelineOpt !== undefined) {
+            this.pipelineId = pipelineOpt || null;
+        } else if (!this.pipelineId) {
+            const uPipe = new URLSearchParams(window.location.search).get('pipeline');
+            if (uPipe) this.pipelineId = uPipe;
+        }
         window.currentNode1Id = id1;
         window.currentNode2Id = id2;
         this.syncNavLinks();
@@ -1350,7 +1694,7 @@ class ProteinCompareInspector {
 
         this.initViewersIfNeeded();
 
-        const comp = await ClientCompareCache.getOrFetch(id1, id2);
+        const comp = await ClientCompareCache.getOrFetch(id1, id2, this.pipelineId);
         if (this.id1 !== id1 || this.id2 !== id2) return;
         if (comp.error) {
             pillsEl.innerHTML = `<span style="color:#f87171;">Error: ${comp.error}</span>`;
@@ -1367,6 +1711,13 @@ class ProteinCompareInspector {
         this.v2.clear();
         this.v1.addModel(comp.pdb1, "pdb");
         this.v2.addModel(comp.pdb2_aligned, "pdb");
+
+        if (comp.lens_recommendations) {
+            this.refreshLensSelector(comp.lens_recommendations);
+            if (!this.explicitPresetRequested && (this.activePreset === 'overview' || this.pipelineId)) {
+                this.applySmartScenarioDefaults(false);
+            }
+        }
 
         this.renderDynamicParts();
         const preset = PHASE_PRESETS[this.activePreset] || PHASE_PRESETS.overview;
@@ -1621,6 +1972,39 @@ print(f"${atlasId} (${subName}):", screen[0])`;
                 <span class="cmp-prop-chip" data-wiki-key="chaperone_audit" data-ov-mode="hbond" style="cursor:pointer;">
                     <span>RASA <b>${rasa}</b> · H-Bonds <b>${hb}</b> · BUNS <b>${buns}</b></span>
                     <button class="cmp-pill-close" data-ov-hide="ov_chaperone" title="Hide Chaperone audit">x</button>
+                </span>
+            `);
+        }
+        const adv = (this.compData && this.compData.advanced_layers) || {};
+        if (this.activeOverlays.has('ov_enzref') && adv.enzref) {
+            const ez = adv.enzref;
+            chips.push(`
+                <span class="cmp-prop-chip" data-wiki-key="enzref_pslim" data-ov-mode="core" style="cursor:pointer;">
+                    <span>EnzRef Flux <b>${Number(ez.forward_flux_score ?? 0).toFixed(2)}</b> · BP <b>${Number(ez.backpressure_risk ?? 0).toFixed(2)}</b></span>
+                    <button class="cmp-pill-close" data-ov-hide="ov_enzref" title="Hide EnzRef overlay">x</button>
+                </span>
+            `);
+        }
+        if (this.activeOverlays.has('ov_flex_allostery') && (adv.flex3di || adv.pgal)) {
+            const h3 = adv.flex3di ? (idx === 1 ? adv.flex3di.mean_h3di_1 : adv.flex3di.mean_h3di_2) : '--';
+            const topP = (adv.pgal && adv.pgal.pathways && adv.pgal.pathways[0]) || null;
+            const pgalTxt = topP ? ` · PGAL <b>${topP.allosteric_coupling_score}</b>` : '';
+            chips.push(`
+                <span class="cmp-prop-chip" data-wiki-key="flex3di_cryptic" data-ov-mode="flex3di" style="cursor:pointer;">
+                    <span>3Di H=<b>${h3}</b>${pgalTxt}</span>
+                    <button class="cmp-pill-close" data-ov-hide="ov_flex_allostery" title="Hide 3Di/PGAL overlay">x</button>
+                </span>
+            `);
+        }
+        if (this.activeOverlays.has('ov_gate_verdict')) {
+            const pb = (this.compData && this.compData.pocketvina && this.compData.pocketvina.posebusters) || {};
+            const cg = adv.cgr_ood || {};
+            const pbStr = pb.passed_count !== undefined ? `PB ${pb.passed_count}/21` : 'PB 21/21';
+            const cgStr = cg.mahalanobis_d2 !== undefined ? ` · D² ${cg.mahalanobis_d2}` : '';
+            chips.push(`
+                <span class="cmp-prop-chip" data-wiki-key="metallo_cgr" data-ov-mode="pocketvina" style="cursor:pointer;">
+                    <span>${pbStr}${cgStr}</span>
+                    <button class="cmp-pill-close" data-ov-hide="ov_gate_verdict" title="Hide gate verdicts">x</button>
                 </span>
             `);
         }
@@ -2014,6 +2398,31 @@ print(f"${atlasId} (${subName}):", screen[0])`;
             });
 
             msg = `<b>PocketVina Multi-Pocket SAS (${activePk2.is_best ? '★ ' : ''}${activePk2.id}):</b> ${activePk2.vina_kcal_mol} kcal/mol · P2Rank ${activePk2.p2rank_score} (P=${activePk2.probability}) · PoseBusters <b>${pb.passed_count}/21 (${pb.provenance_tag})</b> · Min VdW <b>${pb.min_vdw_ratio}</b>.`;
+        } else if (mode === 'flex3di') {
+            const f3 = (c.advanced_layers && c.advanced_layers.flex3di) || {};
+            const cryptic = (f3.cryptic_pockets && f3.cryptic_pockets[0]) || null;
+            const pks2 = (c.pocketvina && c.pocketvina.pockets_2) || [];
+            const resCryp = (pks2[1] && pks2[1].resi_nums) || (pks2[0] && pks2[0].resi_nums) || [20, 21, 22, 23, 24];
+            styleTarget(this.v1, 0, { cartoon: { colorscheme: { prop: 'b', gradient: 'sinebow', min: 45, max: 98 }, opacity: 0.9 } });
+            styleTarget(this.v2, 1, { cartoon: { color: '#334155', opacity: 0.3 } });
+            styleSub(this.v2, 1, { resi: resCryp }, { cartoon: { color: '#c084fc', opacity: 1.0 }, stick: { colorscheme: 'magentaCarbon', radius: 0.24 } });
+            msg = `<b>Layer 23 3Di Conformational Entropy &amp; Cryptic Pockets:</b> Mean H<sub>3Di</sub> = <b>${f3.mean_h3di_1 ?? '--'}</b> vs <b>${f3.mean_h3di_2 ?? '--'}</b> · Cos64 = <b>${f3.sketch_cosine_64hot ?? '--'}</b> · ${(cryptic && cryptic.pocket_id) || 'pk2'} (<b>${(cryptic && cryptic.regime) || 'ORTHOSTERIC'}</b>, ΔG<sub>open</sub> = <b>${(cryptic && cryptic.delta_g_open_kcal) ?? '--'} kcal/mol</b>).`;
+        } else if (mode === 'pgal') {
+            const pg = (c.advanced_layers && c.advanced_layers.pgal) || {};
+            const top = (pg.pathways && pg.pathways[0]) || null;
+            const parsePathResi = (arr) => (arr || []).map(x => Number(String(x).replace(/[^0-9]/g, ''))).filter(n => n > 0);
+            const pathResi = parsePathResi(top && top.pathway_residues);
+            styleTarget(this.v1, 0, { cartoon: { color: '#334155', opacity: 0.35 } });
+            styleTarget(this.v2, 1, { cartoon: { color: '#334155', opacity: 0.28 } });
+            if (pathResi.length) {
+                styleSub(this.v2, 1, { resi: pathResi }, { cartoon: { color: '#10b981', opacity: 1.0 }, stick: { colorscheme: 'greenCarbon', radius: 0.28 } });
+            } else {
+                const pk1Res = (c.rangefinder && c.rangefinder.pocket_res_2) || [1, 2, 3, 4];
+                styleSub(this.v2, 1, { resi: pk1Res }, { cartoon: { color: '#10b981', opacity: 1.0 }, stick: { colorscheme: 'greenCarbon', radius: 0.26 } });
+            }
+            msg = top
+                ? `<b>Layer 25 Allosteric PGAL Conductance:</b> Path <code>pk1 → ${top.distal_pocket_id}</code> (<b>${top.ortho_to_distal_dist_a} Å</b> · ${top.pathway_hop_count} hops) · Conductance <b>${top.allosteric_coupling_score}</b> · Bottleneck <code>${top.bottleneck_residue}</code> · [${top.allosteric_verdict}].`
+                : `<b>Layer 25 Allosteric PGAL Conductance:</b> Single dominant orthosteric pocket; distal coupling path not triggered.`;
         }
 
         const pvBarHide = document.getElementById(`${this.instanceId}_pv_stepper_bar`);

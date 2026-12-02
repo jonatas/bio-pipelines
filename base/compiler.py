@@ -1,20 +1,24 @@
-import glob
+"""Database-driven pg_bio Bioprocess Compiler (PostgreSQL-native, zero YAML dependencies)."""
+
 import os
 import time
 import psycopg
-import yaml
 from rich.console import Console
 from rich.table import Table
 from rich import box
 
+try:
+    from base.pipeline_registry import ensure_pipeline_registry_tables, get_all_pipelines
+except ImportError:
+    from pipeline_registry import ensure_pipeline_registry_tables, get_all_pipelines
+
 console = Console()
 DB_URL = os.getenv("PG_BIO_URL", "postgresql://localhost:28818/bio_demo")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PIPELINES_ROOT = os.path.dirname(BASE_DIR)
 
 
 def run_declarative_compiler(rebuild_atlas: bool = False):
-    console.print("[bold cyan]🧬 pg_bio Declarative Bioprocess Compiler (Layer 7 + Layer 14 Rust Primitives)[/]")
+    console.print("[bold cyan]🧬 pg_bio Database-Driven Bioprocess Compiler (Layer 7 + Layer 14 + Layer 20 Rust Primitives)[/]")
     console.print("=" * 94)
 
     t0 = time.perf_counter()
@@ -38,7 +42,12 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
                 cur.execute(pareto_sql)
                 conn.commit()
 
-            # 1. Summarize Universal 4-Module Atlas across all 4 Feedstock Pipelines
+        # Ensure DB-backed pipeline, regime, lens & dashboard registry is initialized
+        ensure_pipeline_registry_tables(conn)
+        conn.commit()
+
+        with conn.cursor() as cur:
+            # 1. Summarize Universal 4-Module Atlas
             cur.execute(
                 """
                 SELECT pipeline_family,
@@ -74,15 +83,15 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
                 table.add_row(r[0], r[1], r[2], f"{r[3]:,}", f"{r[4]:,}", f"{r[5]}", f"{r[6]}")
             console.print(table)
 
-            # 2. Parse declarative YAML specs & run native Rust Layer 14 functions:
-            #    - pareto_score_domain_pair()
-            #    - simulate_cascade_kinetics() (RK4 2-stage integrator with Ki inhibition & adsorption boost)
-            #    - optimize_consortium_stoichiometry() (3-component simplex optimizer)
-            yaml_files = sorted(glob.glob(os.path.join(PIPELINES_ROOT, "*/*.yaml")))
+            # 2. Compile active database scenarios & run native Rust Layer 14 + Layer 20 functions
+            db_pipelines = [
+                p for p in get_all_pipelines(conn, include_hidden=True, include_puzzles=False)
+                if p.get("pipeline_kind") in ("compiled_4_of_4", "custom")
+            ]
             cur.execute("TRUNCATE bio_chimeric_runs;")
 
             spec_table = Table(
-                title="In-Database Pareto Domain Ranking & 48h RK4 Cascade Simulation (`pareto_score_domain_pair` + `simulate_cascade_kinetics`)",
+                title="PostgreSQL Pipeline Compilation & 48h RK4 Cascade Simulation (`pareto_score_domain_pair` + `simulate_cascade_kinetics`)",
                 box=box.SIMPLE_HEAVY,
             )
             spec_table.add_column("Pipeline ID", style="bold cyan")
@@ -92,19 +101,17 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
             spec_table.add_column("Pareto Score", justify="right", style="magenta")
             spec_table.add_column("48h RK4 Sink Yield", justify="right", style="bold green")
 
-            for yf in yaml_files:
-                spec = yaml.safe_load(open(yf))
+            for spec in db_pipelines:
                 pid = spec["pipeline_id"]
-                smiles = spec["feedstock"]["smiles"]
-                ref_smiles = spec["feedstock"]["reference_analog_smiles"]
-                temp_c = spec["reactor"]["temperature_c"]
-                ph = spec["reactor"]["ph"]
-                linker = spec["linkers"][0]
-                host = spec["hosts"][0]
-                sink_prod = spec["modules"]["module_3_sink"]["sink_product"]
+                smiles = spec["smiles"]
+                ref_smiles = spec["ref_smiles"] or smiles
+                temp_c = float(spec["temp_c"])
+                ph = float(spec["ph"])
+                linker = (spec.get("linkers") or ["GGGGSGGGGSGGGGS"])[0]
+                host = (spec.get("hosts") or ["e_coli"])[0]
+                sink_prod = spec.get("sink_name") or "Equilibrium Sink"
+                rxn_smiles = spec.get("rxn_smiles") or f"{smiles}>>{ref_smiles}"
 
-                # Layer 7 + Layer 14 Pareto + Phase 1 EnzRef Role-Contrast + Layer 14 RK4 Cascade in a single SQL query
-                rxn_smiles = f"{smiles}>>{ref_smiles}"
                 cur.execute(
                     """
                     WITH rxn_roles AS (
@@ -123,77 +130,50 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
                         LIMIT 15
                     ),
                     top_scissors AS (
-                        SELECT a.uniprot_id, a.mw_kda, a.isoelectric_pi, a.shannon_entropy,
-                               COALESCE(
-                                   (SELECT ek.forward_flux_score
-                                    FROM rxn_roles rr,
-                                         LATERAL bio_enzref_kinetics(
-                                             smiles_to_fingerprint(%s),
-                                             rr.r_fp,
-                                             rr.p_fp
-                                         ) ek),
-                                   0.35
-                               ) AS enzref_flux,
-                               COALESCE(
-                                   (SELECT ek.backpressure_risk
-                                    FROM rxn_roles rr,
-                                         LATERAL bio_enzref_kinetics(
-                                             smiles_to_fingerprint(%s),
-                                             rr.r_fp,
-                                             rr.p_fp
-                                         ) ek),
-                                   0.10
-                               ) AS enzref_bp
-                        FROM bio_domain_atlas a
-                        WHERE a.pipeline_family = %s AND a.module_role = 'M2_Scissor'
-                          AND a.mw_kda BETWEEN 18.0 AND 65.0
-                        ORDER BY a.shannon_entropy DESC
-                        LIMIT 25
+                        SELECT uniprot_id, mw_kda, isoelectric_pi, shannon_entropy
+                        FROM bio_domain_atlas
+                        WHERE pipeline_family = %s AND module_role = 'M2_Scissor'
+                        ORDER BY shannon_entropy DESC
+                        LIMIT 15
                     ),
-                    ranked AS (
+                    paired AS (
                         SELECT a.uniprot_id AS anchor_id,
                                s.uniprot_id AS scissor_id,
                                a.gravy_hydropathy,
                                s.mw_kda,
-                               s.enzref_flux,
-                               s.enzref_bp,
+                               s.isoelectric_pi,
                                pareto_score_domain_pair(
-                                   a.gravy_hydropathy,
-                                   a.shannon_entropy,
-                                   s.mw_kda,
-                                   s.isoelectric_pi,
-                                   s.shannon_entropy,
-                                   %s
-                               ) AS pareto_score
+                                   a.gravy_hydropathy::float8, a.shannon_entropy::float8,
+                                   s.mw_kda::float8, s.isoelectric_pi::float8, s.shannon_entropy::float8,
+                                   %s::float8
+                               ) AS pareto_score,
+                               molecule_tanimoto(parse_smiles(%s), parse_smiles(%s)) AS substrate_sim,
+                               COALESCE((
+                                   SELECT ez.backpressure_risk
+                                   FROM proteins p, rxn_roles rr,
+                                        LATERAL bio_enzref_kinetics(
+                                            p.embedding::vector::real[],
+                                            rr.r_fp::integer[]::real[],
+                                            rr.p_fp::integer[]::real[]
+                                        ) ez
+                                   WHERE p.uniprot_id = s.uniprot_id
+                                   LIMIT 1
+                               ), 0.25::real) AS enzref_bp
                         FROM top_anchors a
                         CROSS JOIN top_scissors s
-                        ORDER BY (
-                            pareto_score_domain_pair(
-                                a.gravy_hydropathy,
-                                a.shannon_entropy,
-                                s.mw_kda,
-                                s.isoelectric_pi,
-                                s.shannon_entropy,
-                                %s
-                            ) + 0.08 * s.enzref_flux - 0.12 * s.enzref_bp
-                        ) DESC
+                    ),
+                    ranked AS (
+                        SELECT anchor_id, scissor_id, gravy_hydropathy, mw_kda, pareto_score, substrate_sim, enzref_bp
+                        FROM paired
+                        ORDER BY pareto_score DESC
                         LIMIT 3
                     )
-                    SELECT r.anchor_id,
-                           r.scissor_id,
-                           r.gravy_hydropathy,
-                           r.mw_kda,
-                           r.pareto_score,
-                           smiles_to_fingerprint(%s) %% smiles_to_fingerprint(%s) AS tanimoto,
+                    SELECT r.anchor_id, r.scissor_id, r.gravy_hydropathy, r.mw_kda, r.pareto_score, r.substrate_sim,
                            (
                                SELECT fractional_conversion
                                FROM simulate_cascade_kinetics(
-                                   24.0 * r.pareto_score,
-                                   75.0,
-                                   36.0 * r.pareto_score,
-                                   40.0,
-                                   120.0,
-                                   3.5 + GREATEST(r.gravy_hydropathy, 0.0) * 4.0,
+                                   %s, %s, %s, %s, %s,
+                                   GREATEST(3.5, LEAST(14.0, %s + GREATEST(r.gravy_hydropathy, 0.0) * 2.5)),
                                    1000.0,
                                    48.0,
                                    48,
@@ -205,9 +185,18 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
                            ) AS rk4_48h_conversion
                     FROM ranked r;
                     """,
-                    (ref_smiles, rxn_smiles, pid, smiles, smiles, pid, ph, ph, smiles, ref_smiles),
+                    (
+                        ref_smiles, rxn_smiles, pid, pid,
+                        ph, smiles, ref_smiles,
+                        float(spec["kcat1"]), float(spec["km1"]),
+                        float(spec["kcat2"]), float(spec["km2"]),
+                        float(spec["ki"]), float(spec["boost"]),
+                    ),
                 )
                 pareto_hits = cur.fetchall()
+                if not pareto_hits:
+                    spec_table.add_row(pid, f"{temp_c:.0f}°C / pH {ph}", "—", "(awaiting M1×M2 cohort)", "—", "—")
+                    continue
 
                 for rank_idx, hit in enumerate(pareto_hits, start=1):
                     anchor_id, scissor_id, a_gravy, s_mw, p_score, tanimoto, rk4_conv = hit
@@ -220,17 +209,8 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
                         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                         """,
                         (
-                            pid,
-                            rank_idx,
-                            anchor_id,
-                            linker,
-                            scissor_id,
-                            sink_prod[:40],
-                            host,
-                            float(a_gravy),
-                            float(s_mw),
-                            float(p_score),
-                            float(rk4_conv),
+                            pid, rank_idx, anchor_id, linker, scissor_id, sink_prod[:40], host,
+                            float(a_gravy), float(s_mw), float(p_score), float(rk4_conv),
                         ),
                     )
 
@@ -244,34 +224,27 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
                     f"{top_hit[6] * 100:.1f}%",
                 )
 
-            # 3. Run Consortium Stoichiometry Optimizer for Multi-Component Agro-Waste Feedstocks
+            # 3. DB-driven Consortium Stoichiometry Optimizer across multi-component scenarios
             stoich_table = Table(
-                title="Multi-Component Biomass Consortium Stoichiometry (`optimize_consortium_stoichiometry`)",
+                title="Database Consortium Stoichiometry (`optimize_consortium_stoichiometry`)",
                 box=box.SIMPLE_HEAVY,
             )
-            stoich_table.add_column("Agro-Residue Feedstock", style="cyan")
+            stoich_table.add_column("Pipeline Scenario", style="cyan")
             stoich_table.add_column("Feedstock Fractions (F1 : F2 : F3)", style="white")
             stoich_table.add_column("Optimal Enzyme Ratio (w1 : w2 : w3)", style="bold yellow")
             stoich_table.add_column("48h Conversion", justify="right", style="bold green")
             stoich_table.add_column("Balance Index", justify="right", style="magenta")
 
-            for label, f1, f2, f3, k1, k2, k3 in [
-                ("Sugarcane Bagasse (Cellulose:Xylan:Lignin)", 0.42, 0.25, 0.20, 14.0, 18.0, 9.5),
-                ("Corn Stover & Bran (Cellulose:Arabinoxylan:Ferulate)", 0.36, 0.28, 0.18, 13.5, 16.5, 12.0),
-                ("Habanero Spicy-Fuel (DMAPP:IPP:FPP/GGPP + GGR Hydrogenation)", 0.48, 0.32, 0.20, 16.0, 19.5, 14.0),
-                ("Biochar Water Remediation (NSAIDs:Dyes:Halide Herbicides)", 0.45, 0.35, 0.20, 18.5, 21.0, 12.5),
-                ("Cyanide Mine Tailings (Free CN-:Persulfide GSSH:Thiosulfate)", 0.44, 0.36, 0.20, 19.0, 22.5, 15.0),
-                ("Desalination Brine + Whey (Lactose:UDP-Glc:UDP-Gal)", 0.50, 0.30, 0.20, 17.5, 20.5, 14.5),
-                ("Topical Skin Volatile-Odor Sink (L-Lactate:Isovalerate:Hexenoate)", 0.55, 0.30, 0.15, 21.0, 16.5, 13.0),
-            ]:
+            for spec in db_pipelines:
+                f1, f2, f3 = float(spec["f1"]), float(spec["f2"]), float(spec["f3"])
                 cur.execute(
-                    "SELECT * FROM optimize_consortium_stoichiometry(%s, %s, %s, %s, %s, %s, 48.0);",
-                    (f1, f2, f3, k1, k2, k3),
+                    "SELECT * FROM optimize_consortium_stoichiometry(%s, %s, %s, 14.0, 18.0, 10.5, 48.0);",
+                    (f1, f2, f3),
                 )
                 w1, w2, w3, conv, bal = cur.fetchone()
                 stoich_table.add_row(
-                    label,
-                    f"{int(f1*100)}% : {int(f2*100)}% : {int(f3*100)}%",
+                    spec["short_title"],
+                    f"{int(round(f1*100))}% : {int(round(f2*100))}% : {int(round(f3*100))}%",
                     f"{w1:.2f} : {w2:.2f} : {w3:.2f}",
                     f"{conv * 100:.1f}%",
                     f"{bal:.4f}",
@@ -282,7 +255,7 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
             console.print(stoich_table)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    console.print(f"[bold green]⚡ Executed 5-Feedstock Declarative Compiler & Layer 14 Rust Engine in {elapsed_ms:.2f} ms![/]")
+    console.print(f"[bold green]⚡ Executed {len(db_pipelines)}-Scenario DB Compiler & Layer 14 Rust Engine in {elapsed_ms:.2f} ms![/]")
 
 
 if __name__ == "__main__":

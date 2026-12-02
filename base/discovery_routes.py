@@ -14,6 +14,19 @@ try:
 except ImportError:
     from inspector_assets import INSPECTOR_CSS, INSPECTOR_JS
 
+try:
+    from base.pipeline_registry import (
+        COMPILED_SEED_BY_ID,
+        ensure_pipeline_registry_tables,
+        recommend_lenses_for_context,
+    )
+except ImportError:
+    from pipeline_registry import (
+        COMPILED_SEED_BY_ID,
+        ensure_pipeline_registry_tables,
+        recommend_lenses_for_context,
+    )
+
 app = Flask(__name__)
 DB_URI = os.getenv("PG_BIO_URL", "postgresql://jonatas@localhost:28818/bio_demo")
 # Unset or empty: structures/models in the repository. Made absolute so
@@ -153,16 +166,18 @@ HTML_TEMPLATE = """
             const presetForLimit = curLimit === 'tpp-knockout-40' ? 'tpp'
                 : (curLimit === 'rangefinder-40' ? 'rangefinder'
                 : (curLimit === 'chaperone-40' ? 'chaperone'
-                : (curLimit === 'twilight-40' ? 'sequence' : 'overview')));
+                : (curLimit === 'pocketvina-40' ? 'pocketvina'
+                : (curLimit === 'twilight-40' ? 'sequence' : 'overview'))));
             if (!modalInspector) {
                 modalInspector = new ProteinCompareInspector({
                     mountEl: '#modal-inspector-root',
                     context: 'modal',
                     defaultPreset: presetForLimit,
+                    explicitPresetRequested: presetForLimit !== 'overview',
                     onClose: closeModal
                 });
-            } else if (curLimit === 'tpp-knockout-40' && modalInspector.activePreset !== 'tpp') {
-                modalInspector.setPreset('tpp', { triggerAuto3DMode: true });
+            } else if (presetForLimit !== 'overview' && modalInspector.activePreset !== presetForLimit) {
+                modalInspector.setPreset(presetForLimit, { triggerAuto3DMode: true });
             }
             modalInspector.loadPair(id1, id2, distance);
         }
@@ -534,19 +549,28 @@ WIKI_HTML_TEMPLATE = """
     <div class="wiki-layout">
         <div class="wiki-sidebar">
             <input id="wiki-search" class="wiki-search" type="text" placeholder="Filter phases, SQL, formulas..." oninput="filterWikiCards()">
-            <div class="wiki-sidebar-label">Discovery &amp; Validation Phases</div>
-            <button class="wiki-nav-btn active" data-cat="vector" onclick="selectWikiPhase('vector')">1. Vector &amp; PPI Homology</button>
-            <button class="wiki-nav-btn" data-cat="sequence" onclick="selectWikiPhase('sequence')">2. Sequence &amp; Twilight-Zone</button>
-            <button class="wiki-nav-btn" data-cat="structure" onclick="selectWikiPhase('structure')">3. 3D Kabsch, TM &amp; Theozymes</button>
-            <button class="wiki-nav-btn" data-cat="chaperone" onclick="selectWikiPhase('chaperone')">4. RosettaCommons Chaperone</button>
-            <button class="wiki-nav-btn" data-cat="biochem" onclick="selectWikiPhase('biochem')">5. Extremophile Biochemistry</button>
-            <button class="wiki-nav-btn" data-cat="cheminfo" onclick="selectWikiPhase('cheminfo')">6. Cheminformatics &amp; Substrates</button>
-            <button class="wiki-nav-btn" data-cat="rangefinder" onclick="selectWikiPhase('rangefinder')">7. RangeFinder 9-Prop GiST</button>
-            <button class="wiki-nav-btn" data-cat="spatial" onclick="selectWikiPhase('spatial')">8. 3D Spatial &amp; Z-Order Pockets</button>
-            <button class="wiki-nav-btn" data-cat="synbio" onclick="selectWikiPhase('synbio')">9. Wet-Lab SynBio &amp; PROSITE</button>
-            <button class="wiki-nav-btn" data-cat="proteomics" onclick="selectWikiPhase('proteomics')">10. LC-MS/MS Proteomics</button>
-            <button class="wiki-nav-btn" data-cat="energetics" onclick="selectWikiPhase('energetics')">11. Energetics, Allostery &amp; Kinetics</button>
-            <button class="wiki-nav-btn" data-cat="catalog" onclick="selectWikiPhase('catalog')">12. Master SQL Catalog (73 Funcs)</button>
+            <div class="wiki-sidebar-label">Optic Lenses (pg_bio Layers 1–27)</div>
+            <button class="wiki-nav-btn active" data-cat="vector" onclick="selectWikiPhase('vector')">Vector &amp; PPI Homology</button>
+            <button class="wiki-nav-btn" data-cat="sequence" onclick="selectWikiPhase('sequence')">Sequence &amp; Twilight-Zone</button>
+            <button class="wiki-nav-btn" data-cat="structure" onclick="selectWikiPhase('structure')">3D Kabsch, TM &amp; Theozymes</button>
+            <button class="wiki-nav-btn" data-cat="chaperone" onclick="selectWikiPhase('chaperone')">RosettaCommons Chaperone</button>
+            <button class="wiki-nav-btn" data-cat="biochem" onclick="selectWikiPhase('biochem')">Extremophile Salt Shell &amp; pI</button>
+            <button class="wiki-nav-btn" data-cat="cheminfo" onclick="selectWikiPhase('cheminfo')">Cheminformatics &amp; PAINS</button>
+            <button class="wiki-nav-btn" data-cat="rangefinder" onclick="selectWikiPhase('rangefinder')">RangeFinder 9-Prop GiST</button>
+            <button class="wiki-nav-btn" data-cat="spatial" onclick="selectWikiPhase('spatial')">3D Spatial &amp; Morton Z-Order</button>
+            <button class="wiki-nav-btn" data-cat="pocketvina" onclick="selectWikiPhase('pocketvina')">PocketVina SAS &amp; PoseBusters</button>
+            <button class="wiki-nav-btn" data-cat="enzref" onclick="selectWikiPhase('enzref')">EnzRef Flux &amp; Dual-SLiM Tethers</button>
+            <button class="wiki-nav-btn" data-cat="cofolding" onclick="selectWikiPhase('cofolding')">ipSAE &amp; 5x5 MiniPAE Co-Fold</button>
+            <button class="wiki-nav-btn" data-cat="flex3di" onclick="selectWikiPhase('flex3di')">3Di Cryptic Breathing Pockets</button>
+            <button class="wiki-nav-btn" data-cat="metallo" onclick="selectWikiPhase('metallo')">Metalloenzyme CShM &amp; CGR OOD</button>
+            <button class="wiki-nav-btn" data-cat="energetics" onclick="selectWikiPhase('energetics')">Allostery PGAL &amp; Eyring Flux</button>
+            <button class="wiki-nav-btn" data-cat="tpp" onclick="selectWikiPhase('tpp')">CETSA / TPP Knockout Shifts</button>
+            <button class="wiki-nav-btn" data-cat="synbio" onclick="selectWikiPhase('synbio')">Wet-Lab SynBio &amp; CAI</button>
+            <button class="wiki-nav-btn" data-cat="proteomics" onclick="selectWikiPhase('proteomics')">LC-MS/MS &amp; Dereplication</button>
+            <button class="wiki-nav-btn" data-cat="benein" onclick="selectWikiPhase('benein')">BENEIN Attractor &amp; Causal GRN</button>
+            <button class="wiki-nav-btn" data-cat="binder" onclick="selectWikiPhase('binder')">Binder Counterscreen &amp; Masks</button>
+            <div class="wiki-sidebar-label" style="margin-top:8px;">Reference Docs Only</div>
+            <button class="wiki-nav-btn" data-cat="catalog" onclick="selectWikiPhase('catalog')">Master SQL Function Reference</button>
         </div>
 
         <div class="wiki-main">
@@ -981,7 +1005,118 @@ ORDER BY f.charge ASC, f.mass ASC LIMIT 8;</div>
 FROM simulate_defluorination_kinetics('HaloAlk_DeFl_1', 'FC(F)(F)C(=O)O', 310.15, -9.4, 2.85, -4.2) k;</div>
             </div>
 
-            <!-- Phase 11: Master SQL Catalog -->
+            <!-- Layer 19: PocketVina & PoseBusters -->
+            <div class="wiki-card" data-cat="pocketvina" id="wiki-pocketvina">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">PocketVina Multi-Pocket SAS &amp; 21-Check PoseBusters Audit (Layer 19)</span>
+                    <span class="wiki-tag">Layer 19 · Docking &amp; Physical Provenance</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Evaluates ligand complementarity across the top 5 detected binding cavities (<code>pk1..pk5</code>) and enforces 21 physical geometry checks without hiding salt stripping or clash rescues.</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Runs <code>bio_detect_top_pockets</code>, <code>bio_multipocket_posebusters_screen</code>, and <code>bio_posebusters_audit_row</code> natively in Rust.</div>
+                </div>
+                <div class="wiki-sql">SELECT * FROM bio_multipocket_posebusters_screen(pdb_text, 'FC(F)(F)C(=O)O', 5);</div>
+            </div>
+
+            <!-- Layer 20: EnzRef & pSLiM -->
+            <div class="wiki-card" data-cat="enzref" id="wiki-enzref">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">EnzRef Catalytic Role-Contrast &amp; Disordered pSLiM Dual-Tethers (Layer 20)</span>
+                    <span class="wiki-tag">Layer 20 · Flux vs Backpressure</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Quantifies whether an enzyme drives forward substrate-to-product flux rather than product inhibition, and identifies disordered microprotein linkers bridging partner domains.</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Executes <code>bio_enzref_kinetics_smiles(emb, rxn_smiles)</code> and <code>bio_match_dual_slim_tether(seq, partner_a, partner_b)</code> in Rust.</div>
+                </div>
+                <div class="live-db-box"><span id="live-ex-enzref"><b>Layer 20 Live DB Values:</b> Loading...</span></div>
+                <div class="wiki-sql">SELECT * FROM bio_enzref_kinetics_smiles(emb, 'OCC1OC(Oc2ccccc2)C(O)C(O)C1O>O>OCC1OC(O)C(O)C(O)C1O');</div>
+            </div>
+
+            <!-- Layer 21: Co-Folding ipSAE & MiniPAE -->
+            <div class="wiki-card" data-cat="cofolding" id="wiki-cofolding">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">Direction-Aware ipSAE &amp; 5x5 MiniPAE Co-Folding Gate (Layer 21)</span>
+                    <span class="wiki-tag">Layer 21 · IDR-Dilution Rescue</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Rescues true short-peptide or IDR-embedded interactions whose global ipTM is diluted by disordered tails using asymmetric d0 normalization and 5x5 window MiniPAE.</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Runs <code>bio_ipsae_minipae_audit(pdb_dimer)</code> packing active 10 Å interface maps into zero-TOAST <code>"PGPA"</code> containers.</div>
+                </div>
+                <div class="live-db-box"><span id="live-ex-cofolding"><b>Layer 21 Live DB Values:</b> Loading...</span></div>
+                <div class="wiki-sql">SELECT ipsae_min, ipsae_max, minipae_5x5_a, idr_dilution_rescue_delta, gate_verdict FROM bio_ipsae_minipae_audit(pdb_dimer);</div>
+            </div>
+
+            <!-- Layer 23: 3Di Cryptic Breathing Pockets -->
+            <div class="wiki-card" data-cat="flex3di" id="wiki-flex3di">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">3Di Structural Entropy, Cryptic Breathing Pockets &amp; POPCNT Sketch (Layer 23)</span>
+                    <span class="wiki-tag">Layer 23 · 3Di FlexProfile</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Separates rigid orthosteric active sites from dynamic cryptic breathing pockets that open transiently in conformational ensembles.</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Computes <code>bio_3di_structural_tokens</code>, <code>bio_encode_3di_flex_profile</code>, <code>bio_detect_cryptic_flex_pockets</code>, and 128-bit <code>bio_3di_sketch_similarity</code>.</div>
+                </div>
+                <div class="live-db-box"><span id="live-ex-flex3di"><b>Layer 23 Live DB Values:</b> Loading...</span></div>
+                <div class="wiki-sql">SELECT pocket_id, pocket_thermodynamic_regime, delta_g_open_kcal FROM bio_detect_cryptic_flex_pockets(pdb, bio_encode_3di_flex_profile(pdb, 1.0), 5);</div>
+            </div>
+
+            <!-- Layer 24: Metalloenzyme CShM/BVS & CGR OOD -->
+            <div class="wiki-card" data-cat="metallo" id="wiki-metallo">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">Metalloenzyme CShM / BVS Coordination &amp; Reaction CGR OOD Gate (Layer 24)</span>
+                    <span class="wiki-tag">Layer 24 · Coordination &amp; Chi² OOD</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Audits HIS/CYS/ASP/GLU first-shell metal geometry (Continuous Shape Measure, Bond Valence Sum, vacancy angle) and flags out-of-distribution chemical reactions via Condensed Graphs of Reactions (CGR).</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Executes <code>bio_metalloenzyme_cshm_bvs_audit</code> and <code>bio_pack_cgr_ood_container</code> / <code>bio_cgr_mahalanobis_ood_gate</code>.</div>
+                </div>
+                <div class="live-db-box"><span id="live-ex-metallo"><b>Layer 24 Live DB Values:</b> Loading...</span></div>
+                <div class="wiki-sql">SELECT metal_element, coord_number, best_polyhedron, cshm_score, bvs_valence_sum, gate_verdict FROM bio_metalloenzyme_cshm_bvs_audit(pdb, 'ZN', 2, 2.65);</div>
+            </div>
+
+            <!-- Layer 14: CETSA / TPP -->
+            <div class="wiki-card" data-cat="tpp" id="wiki-tpp">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">CETSA / TPP Microprotein Knockout ΔTm &amp; Bioreactor T_opt (Layer 14)</span>
+                    <span class="wiki-tag">Layer 14 · Thermal Proteome Profiling</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Models thermal stability collapse upon microprotein deletion (ΔTm), complex decoherence (TPCA), and shifts in peak catalytic operating temperature (T_opt).</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Uses <code>tpp_predict_microprotein_ko_shift</code> and <code>tpp_optimal_bioreactor_window</code> natively in PostgreSQL.</div>
+                </div>
+                <div class="live-db-box"><span id="live-ex-tpp"><b>CETSA / TPP Live DB Values:</b> Loading...</span></div>
+                <div class="wiki-sql">SELECT * FROM swarm_tpp_knockout_cascades WHERE t_opt_wt_c IS NOT NULL ORDER BY cascade_impact_score DESC LIMIT 5;</div>
+            </div>
+
+            <!-- Layers 22+26: BENEIN & Causal Perturbation -->
+            <div class="wiki-card" data-cat="benein" id="wiki-benein">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">BENEIN 64-Way Boolean Attractor Reversion &amp; Causal Perturbation (Layers 22 &amp; 26)</span>
+                    <span class="wiki-tag">Layers 22 &amp; 26 · Systems GRN &amp; Hygiene</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Simulates combinatorial knockdown attractors converging on normal enterocyte states (MYB + HDAC2 + FOXA2 → EP300) and audits DepMap pan-essential target decoys.</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Runs bit-sliced 64-way GRN state evolution (<code>bio_benein_reversion_scan</code>) and directional KO/OE perturbation contrasts (<code>bio_perturbation_reversion_contrast</code>).</div>
+                </div>
+                <div class="live-db-box"><span id="live-ex-benein"><b>Layer 22 Live DB Values:</b> Loading...</span></div>
+                <div class="wiki-sql">SELECT knockdown_genes, normal_basin_pct, reversion_score, synergy_over_subsets, reversion_verdict FROM bio_benein_reversion_runs ORDER BY combo_rank ASC LIMIT 5;</div>
+            </div>
+
+            <!-- Layer 27: Binder Counterscreen -->
+            <div class="wiki-card" data-cat="binder" id="wiki-binder">
+                <div class="wiki-card-header">
+                    <span class="wiki-card-title">De Novo Binder Counterscreen (TM/Scar Masks) &amp; MS/MS Dereplication (Layer 27)</span>
+                    <span class="wiki-tag">Layer 27 · 8.5 Å Cβ &amp; Modified Cosine</span>
+                </div>
+                <div class="intro-dual">
+                    <div class="intro-sci"><b>For Biologists:</b> Rejects binders trapped >15 Å from epitope hotspots or sticky over transmembrane/scar regions, and compares tandem MS spectra via modified neutral-loss cosine.</div>
+                    <div class="intro-dev"><b>For Engineers:</b> Calls <code>bio_counterscreen_binder(BioStructure, off_targets, 'B', hotspot_mask, forbidden_mask, 8.5)</code> and <code>bio_predict_mol_ms2_spectrum</code>.</div>
+                </div>
+                <div class="live-db-box"><span id="live-ex-binder"><b>Layer 27 Live DB Values:</b> Loading...</span></div>
+                <div class="wiki-sql">SELECT hotspot_cb_contacts, selectivity_delta_ipsae, triage_verdict FROM bio_counterscreen_binder(...);</div>
+            </div>
+
+            <!-- Reference Docs Only: Master SQL Catalog -->
             <div class="wiki-card" data-cat="catalog" id="wiki-sql-catalog">
                 <div class="wiki-card-header">
                     <span class="wiki-card-title">Phase 11: Complete pg_bio SQL Function &amp; Operator Reference (All 64 Compiled Rust Functions)</span>
@@ -1038,7 +1173,7 @@ FROM simulate_defluorination_kinetics('HaloAlk_DeFl_1', 'FC(F)(F)C(=O)O', 310.15
                 const matchesText = !q || card.innerText.toLowerCase().includes(q);
                 card.classList.toggle('active-phase', matchesCat && matchesText);
             });
-            if (wikiInspector && !fromInspector) {
+            if (wikiInspector && !fromInspector && typeof PHASE_PRESETS !== 'undefined' && PHASE_PRESETS[currentWikiPhase]) {
                 wikiInspector.setPreset(currentWikiPhase, { triggerAuto3DMode: true, notifyParent: false });
             }
             if (scrollCardId) {
@@ -1093,6 +1228,13 @@ FROM simulate_defluorination_kinetics('HaloAlk_DeFl_1', 'FC(F)(F)C(=O)O', 310.15
             setHtml('live-ex-synbio', `<b>Live DB (${id2} -&gt; E. coli T7 Cassette):</b> CAI = <b>${sx.ecoli_cai ?? '1.000'}</b> | GC = <b>${sx.ecoli_gc ?? '48.2'}%</b> | BsaI-Free: <b>${sx.restriction_safe !== false ? 'YES' : 'NO'}</b> | PROSITE: <b>${sx.prosite_summary || 'CK2-Phospho'}</b> | 5' CDS: <code>${sx.dna_preview || 'ATG...'}</code>`);
             setHtml('live-ex-proteomics', `<b>Live DB (${id2} N-Term HCD Fragmentation):</b> Diagnostic Ions: <code>${sx.ms_ions_preview || 'b2/y2/b3/y3'}</code> | Tryptic Reversed Decoy (1% FDR): <code>${sx.decoy_peptide || 'VFDLLDVEMK'}</code>`);
             setHtml('live-ex-energetics', `<b>Live DB (${id1} vs ${id2}):</b> Allosteric Lock Index = <b>${sx.allosteric_index ?? '0.84'}</b> | Eyring Defluorination F- Release = <b>${sx.eyring_kcat ?? '15.0'} ppm</b> (Conv = <b>${sx.eyring_dg ?? '99.9'}%</b>)`);
+            const adv = comp.advanced_layers || {};
+            if (adv.enzref) setHtml('live-ex-enzref', `<b>Live DB Layer 20 (${id1} vs ${id2}):</b> Forward Flux = <b>${adv.enzref.forward_flux_score}</b> | Backpressure Risk = <b>${adv.enzref.backpressure_risk}</b> | Role Contrast = <b>${adv.enzref.role_contrast_norm}</b>`);
+            if (adv.cofolding) setHtml('live-ex-cofolding', `<b>Live DB Layer 21 (${id1} × ${id2}):</b> ipSAE = <b>${adv.cofolding.ipsae_min}/${adv.cofolding.ipsae_max}</b> | MiniPAE 5×5 = <b>${adv.cofolding.minipae_5x5_a} Å</b> | <code>${adv.cofolding.gate_verdict}</code>`);
+            if (adv.flex3di) setHtml('live-ex-flex3di', `<b>Live DB Layer 23 (${id1} vs ${id2}):</b> Mean H3Di = <b>${adv.flex3di.mean_h3di_1} / ${adv.flex3di.mean_h3di_2}</b> | 64-Hot Sketch Cos = <b>${adv.flex3di.sketch_cosine_64hot ?? '--'}</b>`);
+            if (adv.metallo) setHtml('live-ex-metallo', `<b>Live DB Layer 24 (${id2}):</b> ${adv.metallo.metal_element} CN=${adv.metallo.coord_number} (${adv.metallo.best_polyhedron}) · CShM=<b>${adv.metallo.cshm_score}</b> | <code>${adv.metallo.gate_verdict}</code>`);
+            if (adv.benein && adv.benein.knockdown_genes) setHtml('live-ex-benein', `<b>Live DB Layer 22:</b> Top Combo <code>${adv.benein.knockdown_genes}</code> · Basin <b>${adv.benein.normal_basin_pct}%</b> · Synergy <b>+${adv.benein.synergy_over_subsets}</b>`);
+            if (adv.binder) setHtml('live-ex-binder', `<b>Live DB Layer 27:</b> Hotspot Cβ Contacts = <b>${adv.binder.hotspot_cb_contacts}/${adv.binder.total_interface_contacts}</b> · <code>${adv.binder.triage_verdict}</code>`);
         };
 
         window.addEventListener('DOMContentLoaded', () => {
@@ -1285,12 +1427,15 @@ COMPARE_LAB_HTML_TEMPLATE = """
         window.addEventListener('DOMContentLoaded', () => {
             const params = new URLSearchParams(window.location.search);
             const initPreset = params.get('preset') || 'overview';
-            const startPreset = PHASE_PRESETS[initPreset] ? initPreset : 'overview';
+            const initPipe = params.get('pipeline') || null;
+            const startPreset = (initPreset !== 'catalog' && PHASE_PRESETS[initPreset]) ? initPreset : 'overview';
 
             labInspector = new ProteinCompareInspector({
                 mountEl: '#lab-inspector-root',
                 context: 'lab',
                 instanceId: 'cmp_lab',
+                pipelineId: initPipe,
+                explicitPresetRequested: Boolean(params.get('preset')),
                 defaultPreset: startPreset
             });
 
@@ -2085,12 +2230,14 @@ CARDS_ARENA_HTML_TEMPLATE = """
                 </select>
             </div>
             <div class="ctrl-group">
-                <label for="sort-lens-select">Correlation Lens:</label>
+                <label for="sort-lens-select">Optic Lens:</label>
                 <select id="sort-lens-select" class="ctrl-select" onchange="reloadArenaData()">
                     <option value="composite" selected>Multi-Layer Composite Synergy</option>
                     <option value="rangefinder">RangeFinder 10 Å Pocket IoU (GiST)</option>
                     <option value="twilight">Twilight-Zone Remote Homology</option>
                     <option value="chaperone">RosettaCommons Chaperone Stability</option>
+                    <option value="structure">3D Kabsch TM-Score Fold</option>
+                    <option value="hbonds">Interface H-Bond Network</option>
                     <option value="vector">ESM-2 Vector Proximity</option>
                 </select>
             </div>
@@ -2755,7 +2902,7 @@ except Exception:
     UNIPROT_META_CACHE = {}
 
 COMPARE_CACHE = {}
-CACHE_SCHEMA_VERSION = 6
+CACHE_SCHEMA_VERSION = 7
 
 def ensure_comparison_cache_table():
     try:
@@ -3195,14 +3342,383 @@ def _compute_pocketvina_payload(cur, pdb1_str, pdb2_al_str, sub_smiles_pv, fallb
         return None
 
 
+def _build_dimer_pdb(pdb_a: str, pdb_b: str, max_atoms_per_chain: int = 2400) -> str:
+    """Combines two aligned PDB strings into Chain A and Chain B for Layer 21/27 audits."""
+    lines_a = []
+    for ln in pdb_a.splitlines():
+        if ln.startswith("ATOM  ") and len(ln) >= 54:
+            lines_a.append(ln[:21] + "A" + ln[22:])
+            if len(lines_a) >= max_atoms_per_chain:
+                break
+    lines_b = []
+    for ln in pdb_b.splitlines():
+        if ln.startswith("ATOM  ") and len(ln) >= 54:
+            lines_b.append(ln[:21] + "B" + ln[22:])
+            if len(lines_b) >= max_atoms_per_chain:
+                break
+    return "\n".join(lines_a + ["TER"] + lines_b + ["END"])
+
+
+def _compute_advanced_layers_payload(
+    cur,
+    id1: str,
+    id2: str,
+    pdb1: str,
+    pdb2_aligned: str,
+    seq1: str = "",
+    seq2: str = "",
+    sub_smiles: str = "O=C(O)c1ccc(O)c(OC)c1",
+    pipeline_id: str | None = None,
+) -> dict:
+    """Computes real pg_bio SQL metrics for Layers 20-27 on a pair of structures & substrates."""
+    out: dict = {}
+    rxn_smiles = f"{sub_smiles}>O>{sub_smiles}"
+    metal_hint = "ZN"
+
+    if pipeline_id:
+        try:
+            cur.execute(
+                "SELECT NULLIF(reaction_smiles, ''), ionic_cofactor FROM bio_pipelines WHERE pipeline_id = %s;",
+                (pipeline_id,),
+            )
+            pr_row = cur.fetchone()
+            if pr_row:
+                if pr_row[0]:
+                    rxn_smiles = pr_row[0]
+                cof = str(pr_row[1] or "").upper()
+                for cand_m in ("CU", "FE", "MG", "MN", "CA", "ZN"):
+                    if cand_m in cof:
+                        metal_hint = cand_m
+                        break
+        except Exception:
+            pass
+
+    if not seq1 or not seq2:
+        try:
+            cur.execute(
+                "SELECT uniprot_id, sequence FROM proteins WHERE uniprot_id IN (%s, %s);",
+                (id1, id2),
+            )
+            smap = {r[0]: (r[1] or "") for r in cur.fetchall()}
+            seq1 = seq1 or smap.get(id1, "")
+            seq2 = seq2 or smap.get(id2, "")
+        except Exception:
+            pass
+
+    emb1 = None
+    emb2 = None
+    try:
+        cur.execute(
+            "SELECT uniprot_id, embedding::vector::real[] FROM proteins WHERE uniprot_id IN (%s, %s);",
+            (id1, id2),
+        )
+        emap = {r[0]: r[1] for r in cur.fetchall()}
+        emb1 = emap.get(id1)
+        emb2 = emap.get(id2)
+    except Exception:
+        pass
+
+    # Layer 20: EnzRef catalytic flux vs backpressure + Dual-SLiM pSLiM tether
+    try:
+        e_target = emb2 or emb1
+        if e_target and ">" in rxn_smiles:
+            cur.execute(
+                "SELECT forward_flux_score, backpressure_risk, role_contrast_norm, mean_catalytic_response, cosine_alignment FROM bio_enzref_kinetics_smiles(%s::real[], %s);",
+                (e_target, rxn_smiles),
+            )
+            ez = cur.fetchone()
+            if ez:
+                out["enzref"] = {
+                    "forward_flux_score": round(float(ez[0]), 4),
+                    "backpressure_risk": round(float(ez[1]), 4),
+                    "role_contrast_norm": round(float(ez[2]), 3),
+                    "mean_catalytic_response": round(float(ez[3]), 3),
+                    "cosine_alignment": round(float(ez[4]), 4),
+                    "rxn_smiles": rxn_smiles,
+                }
+    except Exception:
+        pass
+
+    try:
+        cur.execute(
+            """
+            SELECT start_a, end_a, subseq_a, start_b, end_b, subseq_b, linker_len,
+                   linker_subseq, linker_gravy, junction_sanity_pass, recommended_operon_mode, dual_tether_score
+            FROM swarm_pslim_metabolon_couplers
+            WHERE microprotein_id IN (%s, %s) OR partner_a_id IN (%s, %s) OR partner_b_id IN (%s, %s)
+            ORDER BY dual_tether_score DESC
+            LIMIT 1;
+            """,
+            (id1, id2, id1, id2, id1, id2),
+        )
+        ps = cur.fetchone()
+        if not ps and emb1 and emb2:
+            shorter = seq1 if 0 < len(seq1) <= len(seq2 or seq1) else seq2
+            if shorter and len(shorter) >= 24:
+                cur.execute(
+                    """
+                    SELECT start_a, end_a, subseq_a, start_b, end_b, subseq_b, linker_len,
+                           linker_subseq, linker_gravy, junction_sanity_pass, recommended_operon_mode, dual_tether_score
+                    FROM bio_match_dual_slim_tether(%s, %s::real[], %s::real[], 8, 2, 4)
+                    ORDER BY dual_tether_score DESC
+                    LIMIT 1;
+                    """,
+                    (shorter[:450], emb1, emb2),
+                )
+                ps = cur.fetchone()
+        if ps:
+            out["pslim"] = {
+                "start_a": int(ps[0]), "end_a": int(ps[1]), "subseq_a": ps[2],
+                "start_b": int(ps[3]), "end_b": int(ps[4]), "subseq_b": ps[5],
+                "linker_len": int(ps[6]), "linker_subseq": ps[7],
+                "linker_gravy": round(float(ps[8]), 3),
+                "junction_sanity_pass": bool(ps[9]),
+                "recommended_operon_mode": ps[10],
+                "dual_tether_score": round(float(ps[11]), 3),
+            }
+    except Exception:
+        pass
+
+    dimer_pdb = _build_dimer_pdb(pdb1, pdb2_aligned)
+
+    # Layer 21: Direction-aware ipSAE & 5x5 MiniPAE co-folding gate
+    try:
+        cur.execute(
+            """
+            SELECT chain_a_id, chain_b_id, active_contacts_ab, active_contacts_ba,
+                   ipsae_a_to_b, ipsae_b_to_a, ipsae_min, ipsae_max,
+                   iptm_global_diluted, idr_dilution_rescue_delta, minipae_5x5_a,
+                   passes_cofold_gate, gate_verdict
+            FROM bio_ipsae_minipae_audit(%s)
+            LIMIT 1;
+            """,
+            (dimer_pdb,),
+        )
+        ip = cur.fetchone()
+        if ip:
+            out["cofolding"] = {
+                "chain_a_id": ip[0], "chain_b_id": ip[1],
+                "active_contacts_ab": int(ip[2]), "active_contacts_ba": int(ip[3]),
+                "ipsae_a_to_b": round(float(ip[4]), 3), "ipsae_b_to_a": round(float(ip[5]), 3),
+                "ipsae_min": round(float(ip[6]), 3), "ipsae_max": round(float(ip[7]), 3),
+                "iptm_global_diluted": round(float(ip[8]), 3),
+                "idr_dilution_rescue_delta": round(float(ip[9]), 3),
+                "minipae_5x5_a": round(float(ip[10]), 2),
+                "passes_cofold_gate": bool(ip[11]),
+                "gate_verdict": ip[12],
+            }
+    except Exception:
+        pass
+
+    # Layer 23: Sequence-encoded 3Di conformational entropy, 64-hot sketch & cryptic pockets
+    try:
+        cur.execute(
+            """
+            WITH t1 AS (SELECT mean_h3di, sketch_128b FROM bio_3di_structural_tokens(%s)),
+                 t2 AS (SELECT mean_h3di, sketch_128b FROM bio_3di_structural_tokens(%s)),
+                 sim AS (SELECT * FROM t1, t2, bio_3di_sketch_similarity(t1.sketch_128b, t2.sketch_128b))
+            SELECT ROUND(t1.mean_h3di::numeric, 3), ROUND(t2.mean_h3di::numeric, 3),
+                   ROUND(sim.cosine_64hot::numeric, 4), sim.shared_bits, sim.is_twilight_homolog
+            FROM t1, t2, sim;
+            """,
+            (pdb1, pdb2_aligned),
+        )
+        s3 = cur.fetchone()
+        cur.execute(
+            """
+            SELECT pocket_rank, pocket_id, p2rank_score, mean_lining_h3di, max_hinge_h3di,
+                   cryptic_breathing_score, delta_g_open_kcal, pocket_thermodynamic_regime
+            FROM bio_detect_cryptic_flex_pockets(%s, bio_encode_3di_flex_profile(%s, 1.0), 4);
+            """,
+            (pdb2_aligned, pdb2_aligned),
+        )
+        cp_rows = cur.fetchall()
+        out["flex3di"] = {
+            "mean_h3di_1": float(s3[0]) if s3 else 0.0,
+            "mean_h3di_2": float(s3[1]) if s3 else 0.0,
+            "sketch_cosine_64hot": float(s3[2]) if s3 else 0.0,
+            "shared_bits": int(s3[3]) if s3 else 0,
+            "is_twilight_homolog": bool(s3[4]) if s3 else False,
+            "has_cryptic": any(r[7] == "CRYPTIC_BREATHING_POCKET" for r in cp_rows),
+            "cryptic_pockets": [
+                {
+                    "rank": int(r[0]), "pocket_id": r[1],
+                    "p2rank_score": round(float(r[2]), 2),
+                    "mean_lining_h3di": round(float(r[3]), 3),
+                    "max_hinge_h3di": round(float(r[4]), 3),
+                    "cryptic_breathing_score": round(float(r[5]), 3),
+                    "delta_g_open_kcal": round(float(r[6]), 3),
+                    "regime": r[7],
+                }
+                for r in cp_rows
+            ],
+        }
+    except Exception:
+        pass
+
+    # Layer 24: Metalloenzyme CShM / BVS coordination + Reaction CGR Chi2 OOD
+    try:
+        cur.execute(
+            """
+            SELECT metal_element, coord_number, best_polyhedron, cshm_score, bvs_valence_sum,
+                   open_catalytic_angle_deg, donor_residues, passes_metallo_gate, gate_verdict
+            FROM bio_metalloenzyme_cshm_bvs_audit(%s, %s, 2, 2.65)
+            LIMIT 1;
+            """,
+            (pdb2_aligned, metal_hint),
+        )
+        mt = cur.fetchone()
+        if mt:
+            out["metallo"] = {
+                "metal_element": mt[0], "coord_number": int(mt[1]), "best_polyhedron": mt[2],
+                "cshm_score": round(float(mt[3]), 2), "bvs_valence_sum": round(float(mt[4]), 2),
+                "open_catalytic_angle_deg": round(float(mt[5]), 1),
+                "donor_residues": list(mt[6] or [])[:6],
+                "passes_metallo_gate": bool(mt[7]), "gate_verdict": mt[8],
+            }
+    except Exception:
+        pass
+
+    try:
+        if ">" in rxn_smiles:
+            cur.execute(
+                """
+                WITH roles AS (SELECT * FROM bio_split_reaction_roles(%s)),
+                     cgr AS (SELECT bio_pack_cgr_ood_container(r.reactants_smiles, r.products_smiles) AS blob FROM roles r)
+                SELECT n_bonds_broken, n_bonds_formed, cgr_active_bits,
+                       mahalanobis_d2, chi2_p_survival, passes_chi2_95_gate, ood_verdict
+                FROM cgr, bio_peek_cgr_ood_header(cgr.blob);
+                """,
+                (rxn_smiles,),
+            )
+            cg = cur.fetchone()
+            if cg:
+                out["cgr_ood"] = {
+                    "n_bonds_broken": int(cg[0]), "n_bonds_formed": int(cg[1]),
+                    "cgr_active_bits": int(cg[2]), "mahalanobis_d2": round(float(cg[3]), 2),
+                    "chi2_p_survival": round(float(cg[4]), 3),
+                    "passes_chi2_95_gate": bool(cg[5]), "ood_verdict": cg[6],
+                }
+    except Exception:
+        pass
+
+    # Layer 25: Allosteric-Orthosteric widest-path conductance ("PGAL")
+    try:
+        cur.execute(
+            """
+            SELECT distal_pocket_rank, distal_pocket_id, ortho_to_distal_dist_a, pathway_hop_count,
+                   bottleneck_residue, allosteric_coupling_score, allosteric_verdict, pathway_residues
+            FROM bio_allosteric_orthosteric_coupling(%s, 5, 8.5)
+            ORDER BY allosteric_coupling_score DESC
+            LIMIT 3;
+            """,
+            (pdb2_aligned,),
+        )
+        pg_rows = cur.fetchall()
+        if pg_rows:
+            out["pgal"] = {
+                "pathways": [
+                    {
+                        "distal_pocket_rank": int(r[0]), "distal_pocket_id": r[1],
+                        "ortho_to_distal_dist_a": round(float(r[2]), 2),
+                        "pathway_hop_count": int(r[3]), "bottleneck_residue": r[4],
+                        "allosteric_coupling_score": round(float(r[5]), 3),
+                        "allosteric_verdict": r[6],
+                        "pathway_residues": list(r[7] or [])[:12],
+                    }
+                    for r in pg_rows
+                ]
+            }
+    except Exception:
+        pass
+
+    # Layers 22 & 26: BENEIN boolean attractor + DepMap pan-essential target hygiene
+    try:
+        cur.execute(
+            """
+            SELECT knockdown_genes, normal_basin_pct, cancer_escape_pct,
+                   synergy_over_subsets, reversion_verdict
+            FROM bio_benein_reversion_runs
+            ORDER BY combo_rank ASC
+            LIMIT 1;
+            """
+        )
+        bn = cur.fetchone()
+        cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE is_pan_essential) FROM bio_gene_hygiene_masks;")
+        hy = cur.fetchone()
+        is_nuclear = pipeline_id == "kaist-colorectal-cancer-reversion" or bool({"Q92769", "P10242", "Q9Y261", "Q09472"} & {id1, id2})
+        out["benein"] = {
+            "knockdown_genes": bn[0] if (bn and is_nuclear) else None,
+            "normal_basin_pct": round(float(bn[1]), 2) if (bn and is_nuclear) else None,
+            "cancer_escape_pct": round(float(bn[2]), 2) if (bn and is_nuclear) else None,
+            "synergy_over_subsets": round(float(bn[3]), 4) if (bn and is_nuclear) else None,
+            "reversion_verdict": bn[4] if (bn and is_nuclear) else None,
+            "hygiene_summary": f"{hy[0]} DepMap genes tracked ({hy[1]} pan-essential gated)" if hy else "Clean",
+        }
+    except Exception:
+        pass
+
+    # Layer 27: Multi-state binder counterscreen (8.5 A Cbeta) & MS/MS [M+H]+ dereplication
+    try:
+        cur.execute(
+            """
+            WITH st AS (SELECT bio_parse_pdb_structure(%s) AS s),
+                 hot AS (SELECT bio_mask_residues('A', ARRAY[8,9,10,11,12,15,20]) AS m),
+                 forb AS (
+                     SELECT (bio_mask_transmembrane_belt(st.s, 24.0, 30.0, 0.10)
+                             | bio_mask_truncation_scar(st.s, 6.5)) AS m
+                     FROM st
+                 )
+            SELECT hotspot_cb_contacts, total_interface_contacts, hotspot_contact_share,
+                   selectivity_delta_ipsae, passes_counterscreen_gate, triage_verdict
+            FROM st, hot, forb,
+                 LATERAL bio_counterscreen_binder(st.s, ARRAY[]::biostructure[], 'B', hot.m, forb.m, 8.5)
+            LIMIT 1;
+            """,
+            (dimer_pdb,),
+        )
+        cs = cur.fetchone()
+        if cs:
+            out["binder"] = {
+                "hotspot_cb_contacts": int(cs[0]), "total_interface_contacts": int(cs[1]),
+                "hotspot_contact_share": round(float(cs[2]), 3),
+                "selectivity_delta_ipsae": round(float(cs[3]), 3),
+                "passes_counterscreen_gate": bool(cs[4]), "triage_verdict": cs[5],
+            }
+    except Exception:
+        pass
+
+    try:
+        cur.execute(
+            "SELECT precursor_mz, predicted_peak_count FROM bio_predict_mol_ms2_spectrum(parse_smiles(%s), '[M+H]+');",
+            (sub_smiles,),
+        )
+        ms = cur.fetchone()
+        if ms:
+            out["msms"] = {
+                "precursor_mz": round(float(ms[0]), 4),
+                "predicted_peak_count": int(ms[1]),
+            }
+    except Exception:
+        pass
+
+    return out
+
+
 @app.route('/api/compare/<id1>/<id2>')
 def compare_proteins(id1, id2):
+    req_pipeline = (request.args.get('pipeline') or '').strip() or None
     cache_key = f"{id1}|{id2}"
     # Tier L2: In-Memory Python Dict Cache (< 0.2 ms)
     if cache_key in COMPARE_CACHE:
         cached_resp = dict(COMPARE_CACHE[cache_key])
-        cached_resp['cached_in_db'] = True
-        return jsonify(cached_resp)
+        if cached_resp.get('advanced_layers'):
+            cached_resp['cached_in_db'] = True
+            with psycopg.connect(DB_URI, autocommit=True) as conn_rec:
+                cached_resp['lens_recommendations'] = recommend_lenses_for_context(
+                    conn_rec, pipeline_id=req_pipeline, pair_metrics=cached_resp, id1=id1, id2=id2
+                )
+            return jsonify(cached_resp)
 
     conn = psycopg.connect(DB_URI, autocommit=True)
     cur = conn.cursor()
@@ -3220,12 +3736,20 @@ def compare_proteins(id1, id2):
             with open(row[1], 'r') as f1, open(row[2], 'r') as f2:
                 pdb1_cached = f1.read()
                 pdb2_al_cached = f2.read()
+            dirty = False
+            sub_ci = metrics.get('substrate_cheminfo') or {}
+            sub_sm = sub_ci.get('canonical_smiles') or 'O=C(O)c1ccc(O)c(OC)c1'
             if not metrics.get('pocketvina'):
-                sub_ci = metrics.get('substrate_cheminfo') or {}
-                sub_sm = sub_ci.get('canonical_smiles') or 'O=C(O)c1ccc(O)c(OC)c1'
                 rf_c = metrics.get('rangefinder') or {}
                 fb_c = tuple(rf_c.get('pocket_center_2') or (0.0, 0.0, 0.0))
                 metrics['pocketvina'] = _compute_pocketvina_payload(cur, pdb1_cached, pdb2_al_cached, sub_sm, fb_c)
+                dirty = True
+            if not metrics.get('advanced_layers'):
+                metrics['advanced_layers'] = _compute_advanced_layers_payload(
+                    cur, id1, id2, pdb1_cached, pdb2_al_cached, sub_smiles=sub_sm, pipeline_id=req_pipeline
+                )
+                dirty = True
+            if dirty:
                 cur.execute("""
                     UPDATE swarm_comparison_cache
                     SET schema_version = %s, metrics_payload = %s::jsonb, updated_at = NOW()
@@ -3235,7 +3759,10 @@ def compare_proteins(id1, id2):
             full_payload['pdb1'] = pdb1_cached
             full_payload['pdb2_aligned'] = pdb2_al_cached
             full_payload['cached_in_db'] = True
-            COMPARE_CACHE[cache_key] = full_payload
+            full_payload['lens_recommendations'] = recommend_lenses_for_context(
+                conn, pipeline_id=req_pipeline, pair_metrics=full_payload, id1=id1, id2=id2
+            )
+            COMPARE_CACHE[cache_key] = dict(full_payload)
             conn.close()
             return jsonify(full_payload)
     except Exception:
@@ -3515,6 +4042,8 @@ def compare_proteins(id1, id2):
     except Exception:
         pass
 
+    seq1_raw = m1.get('seq', '')
+    seq2_raw = m2.get('seq', '')
     for k in ('seq', 'pi_num', 'gravy_num', 'ent_num'):
         m1.pop(k, None)
         m2.pop(k, None)
@@ -3712,6 +4241,12 @@ def compare_proteins(id1, id2):
     sub_smiles_pv = substrate_cheminfo['canonical_smiles'] if substrate_cheminfo else 'O=C(O)c1ccc(O)c(OC)c1'
     fb_center = (cx2, cy2, cz2) if 'cx2' in locals() else (0.0, 0.0, 0.0)
     pocketvina_data = _compute_pocketvina_payload(cur, pdb1, pdb2_aligned, sub_smiles_pv, fb_center)
+    advanced_layers_data = _compute_advanced_layers_payload(
+        cur, id1, id2, pdb1, pdb2_aligned,
+        seq1=seq1_raw, seq2=seq2_raw,
+        sub_smiles=sub_smiles_pv,
+        pipeline_id=req_pipeline,
+    )
 
     metrics_only = {
         'meta1': m1,
@@ -3719,6 +4254,7 @@ def compare_proteins(id1, id2):
         'substrate_cheminfo': substrate_cheminfo,
         'rangefinder': rangefinder_data,
         'pocketvina': pocketvina_data,
+        'advanced_layers': advanced_layers_data,
         'chaperone': chaperone_data,
         'sql_extensions': sql_extensions,
         'alignment': {
@@ -3755,14 +4291,20 @@ def compare_proteins(id1, id2):
         """, (id1, id2, CACHE_SCHEMA_VERSION, json.dumps(metrics_only), pdb1_path, pdb2_al_path))
     except Exception:
         pass
-    finally:
-        conn.close()
 
     payload = dict(metrics_only)
     payload['pdb1'] = pdb1
     payload['pdb2_aligned'] = pdb2_aligned
     payload['cached_in_db'] = False
-    COMPARE_CACHE[cache_key] = payload
+    try:
+        payload['lens_recommendations'] = recommend_lenses_for_context(
+            conn, pipeline_id=req_pipeline, pair_metrics=payload, id1=id1, id2=id2
+        )
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    COMPARE_CACHE[cache_key] = dict(payload)
     return jsonify(payload)
 
 @app.route('/api/cheminfo')
@@ -6058,18 +6600,6 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
         var _LAST_GRAPH_SIGNATURE = '';
         var LAST_OPEN_PUZZLES = [];
         var LAST_COMPOSITE_CHAINS = [];
-        var COMPILED_PIPELINE_SLUGS = new Set([
-            'pet-plastic-depolymerization',
-            'pfas-forever-chemical-defluorination',
-            'cyanide-mine-tailings-detox',
-            'habanero-capsaicin-terpene-synth',
-            'smorf-hla-immunopeptidomics',
-            'soda-lake-acetyl-chitin-upcycling',
-            'ptfe-to-bioceramic',
-            'desalination-brine-mining',
-            'deep-sea-methane-seep-capture',
-            'acid-mine-drainage-bioleaching'
-        ]);
 
         function setPuzzleBoardFilter(mode) {
             ACTIVE_PZ_FILTER = mode || 'all';
@@ -9798,20 +10328,17 @@ def api_swarm_telemetry():
 
                     pipeline_gist_matrix = []
                     try:
+                        ensure_pipeline_registry_tables(conn)
                         cur.execute("""
-                            WITH pipe_meta(pipeline, title, temp_c, ph, target_bond, ref_smiles) AS (
-                                VALUES
-                                    ('ptfe-to-bioceramic', 'PTFE / PFAS -> Fluorapatite Bioceramic', 37.0, 7.4, 'Aliphatic C–F Bond (540 kJ/mol)', 'FC(F)(F)C(F)(F)C(F)(F)C(F)(F)C(=O)O'),
-                                    ('plastics-upcycling', 'PET & Ester-Urethane -> PCA / Bio-Monomer Sink', 68.0, 8.0, 'Aromatic Ester / Urethane C(=O)–O (360 kJ/mol)', 'OC(=O)c1ccc(C(=O)O)cc1'),
-                                    ('sugarcane-bagasse', 'Sugarcane Bagasse -> 2,5-FDCA Sink', 55.0, 5.0, 'β-1,4-Glycosidic + Lignin β-O-4 Ether (310 kJ/mol)', 'OCC1OC(O)C(O)C(O)C1O'),
-                                    ('corn-stover-bran', 'Corn Stover Diferulate Bridges -> Bio-Vanillin', 50.0, 5.5, 'Diferulate–Arabinoxylan Ester Bridge (335 kJ/mol)', 'COc1cc(/C=C/C(=O)O)ccc1O'),
-                                    ('habanero-spicy-fuel', 'Habanero Capsicum GGPPS (P80042) -> Bio-Jet Terpene', 32.0, 6.8, 'Allylic Prenyl Pyrophosphate C–OPP (295 kJ/mol)', 'CC(C)=CCCC(C)=CCCC(C)=CC=C'),
-                                    ('biochar-water-remediation', 'Agro-Waste Biochar -> Micropollutant Mineralization', 30.0, 6.5, 'Chlorinated Aryl / Phenolic C–Cl & C–N (340 kJ/mol)', 'CC(=O)Nc1ccc(O)cc1'),
-                                    ('cyanide-mine-tailings', 'Gold-Mine Cyanide & Sulfide -> MBL-Rhodanese Chameleon', 38.0, 9.8, 'Nitrile / Cyanide C≡N Triple Bond (891 kJ/mol)', 'N#CCc1ccccc1'),
-                                    ('desalination-brine-upcycling', 'Desalination Brine & Whey -> Soda-Lake GalE/Glf Sugars', 45.0, 9.5, 'Pyranose-to-Furanose Ring Contraction (285 kJ/mol)', 'OCC1OC(O)C(O)C(O)C1O'),
-                                    ('smorf-hla-immunopeptidomics', '🧩 Dark-Proteome smORF -> HLA-I Surface Antigen & CRISPR Screen', 37.0, 7.2, 'C-Terminal Hydrophobic P9 Anchor Peptide Bond', 'CC(C)C(NC(=O)C(Cc1cnc[nH]1)NC(=O)C(C(C)C)N)C(=O)O'),
-                                    ('soda-lake-acetyl-chitin-upcycling', '🧩 Soda-Lake Crustacean Chitin -> Glucosamine via DUF5816 GNAT', 45.0, 9.8, 'β-1,4-N-Acetylglucosamine Glycosidic Bond', 'NC1C(O)OC(CO)C(O)C1O'),
-                                    ('kaist-colorectal-cancer-reversion', '🧬 KAIST BENEIN Colorectal Cancer Reversion (MYB + HDAC2 + FOXA2 -> Enterocyte)', 37.0, 7.4, 'HDAC2 Zn2+ Acetyl-Lysine Deacetylation & MYB-EP300 KIX LxxLL Tether', 'O=C(CCCCCCC(=O)Nc1ccccc1)NO')
+                            WITH pipe_meta AS (
+                                SELECT bp.pipeline_id AS pipeline,
+                                       COALESCE(NULLIF(bp.short_title, ''), bp.title) AS title,
+                                       bp.reactor_temp_c AS temp_c,
+                                       bp.reactor_ph AS ph,
+                                       bp.target_bond,
+                                       COALESCE(NULLIF(bp.reference_analog_smiles, ''), bp.substrate_smiles) AS ref_smiles
+                                FROM bio_pipelines bp
+                                WHERE bp.pipeline_kind IN ('compiled_4_of_4', 'custom')
                             ),
                             lig_props AS (
                                 SELECT pm.*, r.mw, r.logp, r.hbd, r.hba, r.tpsa, r.rotatable_bonds, r.aromatic_rings, r.fsp3
@@ -10775,6 +11302,10 @@ def api_hub_cards():
                         return (tw_sc, comp_sc)
                     if sort_by == 'chaperone':
                         return (ch_sc, comp_sc)
+                    if sort_by == 'structure':
+                        return (float(e[8] or 0.0), comp_sc)
+                    if sort_by == 'hbonds':
+                        return (float(e[13] or 0.0), comp_sc)
                     if sort_by == 'vector':
                         return (1.0 - v_dist, comp_sc)
                     return (comp_sc, rf_sc)
@@ -10949,16 +11480,16 @@ def api_swarm_policy_scout():
     if not pid:
         return jsonify({'status': 'error', 'error': 'pipeline_id is required'}), 400
     try:
-        from base.swarm_policy import COMPILED_PIPELINE_IDS, scout_compiled_pipeline_frontier_nodes
+        from base.swarm_policy import get_compiled_pipeline_ids, scout_compiled_pipeline_frontier_nodes
     except ImportError:
-        from swarm_policy import COMPILED_PIPELINE_IDS, scout_compiled_pipeline_frontier_nodes
+        from swarm_policy import get_compiled_pipeline_ids, scout_compiled_pipeline_frontier_nodes
     try:
         from base.swarm_discovery import retro_feed_open_puzzle_frontier_nodes
     except ImportError:
         from swarm_discovery import retro_feed_open_puzzle_frontier_nodes
 
     with psycopg.connect(DB_URI, autocommit=True) as conn:
-        if pid in COMPILED_PIPELINE_IDS:
+        if pid in get_compiled_pipeline_ids(conn):
             rows = scout_compiled_pipeline_frontier_nodes(conn, pid, max_seeds=max_seeds)
         else:
             rows = retro_feed_open_puzzle_frontier_nodes(conn, max_seeds=max_seeds, target_puzzle_id=pid)

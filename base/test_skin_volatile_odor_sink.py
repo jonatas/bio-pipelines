@@ -1,42 +1,40 @@
 import os
 import psycopg
-import yaml
+
+from base.pipeline_registry import ensure_pipeline_registry_tables, get_pipeline_preset_map
 
 DB_URL = os.getenv("PG_BIO_URL", "postgresql://localhost:28818/bio_demo")
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PIPELINES_ROOT = os.path.dirname(BASE_DIR)
-YAML_PATH = os.path.join(
-    PIPELINES_ROOT, "skin-volatile-odor-sink", "topical_lactate_ester_sink.yaml"
-)
 
 
-def test_skin_volatile_odor_sink_yaml_contract():
-    assert os.path.exists(YAML_PATH), f"Missing YAML spec at {YAML_PATH}"
-    spec = yaml.safe_load(open(YAML_PATH))
-    assert spec["pipeline_id"] == "skin-volatile-odor-sink"
-    assert spec["feedstock"]["delivery_mode"] == "non_penetrating_topical_stratum_corneum_film"
-    assert 31.0 <= float(spec["reactor"]["temperature_c"]) <= 35.0
-    assert 4.7 <= float(spec["reactor"]["ph"]) <= 5.8
+def test_skin_volatile_odor_sink_db_contract():
+    with psycopg.connect(DB_URL, autocommit=True) as conn:
+        ensure_pipeline_registry_tables(conn)
+        spec = get_pipeline_preset_map(conn).get("skin-volatile-odor-sink")
+        assert spec is not None, "Missing skin-volatile-odor-sink in bio_pipelines DB"
+        assert spec["feedstock_meta"]["delivery_mode"] == "non_penetrating_topical_stratum_corneum_film"
+        assert 31.0 <= float(spec["temp_c"]) <= 35.0
+        assert 4.7 <= float(spec["ph"]) <= 5.8
 
-    fracs = spec["feedstock"]["volatile_precursor_fractions"]
-    total_pct = sum(float(v) for v in fracs.values())
-    assert abs(total_pct - 100.0) < 1e-6
+        fracs = spec["feedstock_meta"]["volatile_precursor_fractions"]
+        total_pct = sum(float(v) for v in fracs.values())
+        assert abs(total_pct - 100.0) < 1e-6
 
-    mods = spec["modules"]
-    assert mods["module_1_anchor"]["reference_uniprot"] == "P19957"
-    assert mods["module_2_scissor"]["reference_uniprot"] == "Q8CMZ0"
-    assert mods["module_3_sink"]["reference_uniprot"] == "Q8GGG1"
-    assert mods["module_4_beacon"]["regulator_uniprot"] == "P0ACL7"
+        mods = spec["modules"]
+        assert mods["module_1_anchor"]["reference_uniprot"] == "P19957"
+        assert mods["module_2_scissor"]["reference_uniprot"] == "Q8CMZ0"
+        assert mods["module_3_sink"]["reference_uniprot"] == "Q8GGG1"
+        assert mods["module_4_beacon"]["regulator_uniprot"] == "P0ACL7"
 
 
 def test_skin_volatile_odor_sink_sql_pareto_rk4_and_stoichiometry():
-    spec = yaml.safe_load(open(YAML_PATH))
-    pid = spec["pipeline_id"]
-    smiles = spec["feedstock"]["smiles"]
-    ref_smiles = spec["feedstock"]["reference_analog_smiles"]
-    ph = float(spec["reactor"]["ph"])
+    with psycopg.connect(DB_URL, autocommit=True) as conn:
+        ensure_pipeline_registry_tables(conn)
+        spec = get_pipeline_preset_map(conn)["skin-volatile-odor-sink"]
+        pid = spec["pipeline_id"]
+        smiles = spec["smiles"]
+        ref_smiles = spec["ref_smiles"]
+        ph = float(spec["ph"])
 
-    with psycopg.connect(DB_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """

@@ -10,9 +10,9 @@
 -- =============================================================================
 
 CREATE TABLE IF NOT EXISTS bio_substrates (
-    pipeline_id VARCHAR(50) PRIMARY KEY,
+    pipeline_id TEXT PRIMARY KEY,
     feedstock_name TEXT NOT NULL,
-    target_bond VARCHAR(60) NOT NULL,
+    target_bond TEXT NOT NULL,
     bond_dissociation_kj_mol FLOAT8 NOT NULL,
     representative_smiles TEXT NOT NULL,
     reactor_temp_c FLOAT8 NOT NULL,
@@ -115,6 +115,39 @@ INSERT INTO bio_substrates (
     9.5,
     'Soda-Lake GalE 4-Epimerase (D3SWG7 x A0ABD5UZ94) + Glf Mutase (A0A1I1DB55) -> Rare UDP-Galactofuranose & Prebiotic Galacto-Oligosaccharides',
     'GalR / LacI Halophilic Sugar Sensor -> Bacterioruberin Carotenoid Beacon (A0A0W1R8L8)'
+),
+(
+    'smorf-hla-immunopeptidomics',
+    'Translated Dark-Proteome smORF Pool & ERAP1/HLA-A*02:01 Peptide Substrates',
+    'C-Terminal Hydrophobic P9 Anchor Peptide Bond',
+    320.0,
+    'CC(C)C(NC(=O)C(Cc1cnc[nH]1)NC(=O)C(C(C)C)N)C(=O)O',
+    37.0,
+    7.2,
+    'TAP1/2 + ERAP1 8-10 aa Molecular Ruler Sink -> Surface pMHC-I (HLA-A*02:01)',
+    'Dual-Reporter CRISPR Delta_presentation + MS/MS HCD pseudo_reverse Decoy Gate (W0JQR7)'
+),
+(
+    'soda-lake-acetyl-chitin-upcycling',
+    'Alkaline Crustacean Chitin & Soda-Lake Brine Waste -> Functionalized GlcNAc Biopolymer',
+    'beta-1,4-N-Acetylglucosamine Glycosidic & Amide Bond',
+    325.0,
+    'NC1C(O)OC(CO)C(O)C1O',
+    45.0,
+    9.8,
+    'Solved DUF5816 GNAT Acetyltransferase Sink (A0AAE3FRF8 x M0AEU6) -> N-Acetylated Glucosamine',
+    'NagC GlcNAc Sensor -> Halophilic Bacterioruberin CrtI Beacon (A0A0W1R8L8)'
+),
+(
+    'kaist-colorectal-cancer-reversion',
+    'Colorectal Carcinoma WNT/MYC Chromatin Pool (H3K9ac/H3K27ac Silenced) -> Normal Enterocyte Attractor',
+    'HDAC2 Zn2+ Acetyl-Lysine Deacetylation & MYB-EP300 KIX LxxLL Tether',
+    340.0,
+    'O=C(CCCCCCC(=O)Nc1ccccc1)NO',
+    37.0,
+    7.4,
+    'MYB LxxLL Blockade -> EP300 (Q09472) Redirection to CDX2/HNF4A Normal Enterocyte',
+    'Layer 22 Bit-Sliced 64-Way BENEIN Attractor Gate (100% Reversion, Synergy +0.9413)'
 ),
 (
     'skin-volatile-odor-sink',

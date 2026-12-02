@@ -18,70 +18,43 @@ from typing import Any
 
 import psycopg
 
+try:
+    from base.pipeline_registry import (
+        COMPILED_PIPELINE_SEED,
+        ensure_pipeline_registry_tables,
+        get_compiled_pipeline_defaults_list,
+    )
+except ImportError:
+    from pipeline_registry import (
+        COMPILED_PIPELINE_SEED,
+        ensure_pipeline_registry_tables,
+        get_compiled_pipeline_defaults_list,
+    )
+
 COMPILED_PIPELINE_DEFAULTS: list[tuple[str, str, int]] = [
-    (
-        "kaist-colorectal-cancer-reversion",
-        "KAIST BENEIN Colorectal Cancer Reversion (MYB + HDAC2 + FOXA2 → Enterocyte)",
-        85,
-    ),
-    (
-        "ptfe-to-bioceramic",
-        "PTFE / PFAS -> Fluorapatite Bioceramic (37°C, pH 7.4)",
-        75,
-    ),
-    (
-        "plastics-upcycling",
-        "PET & Ester-Urethane -> PCA / Bio-Monomer Sink (68°C, pH 8.0)",
-        65,
-    ),
-    (
-        "soda-lake-acetyl-chitin-upcycling",
-        "Soda-Lake Crustacean Chitin -> GlcNAc Biopolymer via DUF5816 GNAT",
-        60,
-    ),
-    (
-        "smorf-hla-immunopeptidomics",
-        "Dark-Proteome smORF -> HLA-I Surface Antigen Presentation",
-        55,
-    ),
-    (
-        "cyanide-mine-tailings",
-        "Alkaline Gold-Mine Cyanide & Sulfide Tailings -> MBL-Rhodanese Detox",
-        50,
-    ),
-    (
-        "desalination-brine-upcycling",
-        "Desalination Brine & Whey -> Soda-Lake GalE/Glf Rare Sugars",
-        50,
-    ),
-    (
-        "biochar-water-remediation",
-        "Self-Regenerating Agro-Waste Biochar -> Micropollutant Mineralization",
-        45,
-    ),
-    (
-        "habanero-spicy-fuel",
-        "Habanero Capsicum GGPPS -> Drop-In Bio-Aviation Jet Fuel",
-        40,
-    ),
-    (
-        "sugarcane-bagasse",
-        "Sugarcane Bagasse -> 2,5-FDCA Bioplastic Monomer",
-        35,
-    ),
-    (
-        "corn-stover-bran",
-        "Corn Stover Diferulate Bridges -> Bio-Vanillin",
-        35,
-    ),
-    (
-        "skin-volatile-odor-sink",
-        "Topical Skin-Commensal Sweat L-Lactate & Carboxylic Acids -> Non-Attractant Sebum Ester/Terpene Sink",
-        55,
-    ),
+    (row["pipeline_id"], row["short_title"], int(row.get("default_weight", 60)))
+    for row in COMPILED_PIPELINE_SEED
 ]
 
 COMPILED_PIPELINE_IDS = {row[0] for row in COMPILED_PIPELINE_DEFAULTS}
+
+
+def get_compiled_pipeline_ids(conn: psycopg.Connection | None = None) -> set[str]:
+    """Returns compiled + custom scenario IDs from PostgreSQL (`bio_pipelines`), with seed fallback."""
+    if conn is not None:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT to_regclass('public.bio_pipelines') IS NOT NULL;")
+                if cur.fetchone()[0]:
+                    cur.execute(
+                        "SELECT pipeline_id FROM bio_pipelines WHERE pipeline_kind IN ('compiled_4_of_4', 'custom');"
+                    )
+                    rows = {r[0] for r in cur.fetchall()}
+                    if rows:
+                        return rows
+        except Exception:
+            pass
+    return set(COMPILED_PIPELINE_IDS)
 
 VALID_NODE_ASPECTS: dict[str, dict[str, str]] = {
     "all_aspects": {
@@ -218,14 +191,18 @@ def ensure_swarm_policy_tables(conn: psycopg.Connection, force: bool = False) ->
                 """
             )
 
-        # Seed Compiled 4/4 Pipelines
+        ensure_pipeline_registry_tables(conn)
+        compiled_defaults = get_compiled_pipeline_defaults_list(conn)
+        compiled_ids = {r[0] for r in compiled_defaults}
+
+        # Seed Compiled 4/4 & Custom Pipelines from PostgreSQL Registry
         cur.executemany(
             """
             INSERT INTO swarm_pipeline_policies (pipeline_id, title, pipeline_kind, weight)
             VALUES (%s, %s, 'compiled_4_of_4', %s)
             ON CONFLICT (pipeline_id) DO NOTHING;
             """,
-            COMPILED_PIPELINE_DEFAULTS,
+            compiled_defaults,
         )
 
         # Seed Open Puzzles from bio_pipeline_puzzles (not already compiled on main screen)
@@ -240,7 +217,7 @@ def ensure_swarm_policy_tables(conn: psycopg.Connection, force: bool = False) ->
             )
             pz_rows = cur.fetchall()
             for pz_id, pz_title, s_filled, s_total in pz_rows:
-                if pz_id in COMPILED_PIPELINE_IDS:
+                if pz_id in compiled_ids:
                     continue
                 is_open = int(s_filled or 0) < int(s_total or 4)
                 kind = "open_puzzle" if is_open else "compiled_4_of_4"
@@ -519,7 +496,7 @@ def get_swarm_policy_state(
                 "explored_count": f_st["explored"],
                 "graduated_count": live_grad,
                 "last_scouted_at": last_scout.isoformat() if last_scout else None,
-                "watch_url": f"/?pipeline={pid}" if pid in COMPILED_PIPELINE_IDS else f"/discovery?limit=puzzle-pending&puzzle={pid}",
+                "watch_url": f"/?pipeline={pid}" if pkind in ("compiled_4_of_4", "custom") else f"/discovery?limit=puzzle-pending&puzzle={pid}",
             }
         )
 
@@ -669,10 +646,14 @@ def update_swarm_policy(conn: psycopg.Connection, payload: dict[str, Any]) -> di
                     WHERE id = 1;
                     """
                 )
-                for pid, _t, def_w in COMPILED_PIPELINE_DEFAULTS:
+                for pid, _t, def_w in get_compiled_pipeline_defaults_list(conn):
                     cur.execute(
                         "UPDATE swarm_pipeline_policies SET weight = %s, is_paused = FALSE, updated_at = NOW() WHERE pipeline_id = %s;",
                         (def_w, pid),
+                    )
+                    cur.execute(
+                        "UPDATE bio_pipelines SET is_active = TRUE, updated_at = NOW() WHERE pipeline_id = %s;",
+                        (pid,),
                     )
                 cur.execute(
                     "UPDATE swarm_pipeline_policies SET weight = 60, is_paused = FALSE, updated_at = NOW() WHERE pipeline_kind = 'open_puzzle';"
@@ -693,6 +674,10 @@ def update_swarm_policy(conn: psycopg.Connection, payload: dict[str, Any]) -> di
                     cur.execute(
                         "UPDATE swarm_pipeline_policies SET is_paused = %s, updated_at = NOW() WHERE pipeline_id = %s;",
                         (paused, pid),
+                    )
+                    cur.execute(
+                        "UPDATE bio_pipelines SET is_active = %s, updated_at = NOW() WHERE pipeline_id = %s;",
+                        (not paused, pid),
                     )
                     if paused:
                         cur.execute(
