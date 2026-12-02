@@ -12,6 +12,14 @@ except ImportError:
     from discovery_routes import app
 
 try:
+    from base.cellgemma_routes import cellgemma_bp
+except ImportError:
+    from cellgemma_routes import cellgemma_bp
+
+if "cellgemma" not in app.blueprints:
+    app.register_blueprint(cellgemma_bp)
+
+try:
     from base.swarm_policy import (
         get_research_fleet_state,
         get_swarm_policy_state,
@@ -1373,6 +1381,7 @@ HTML_TEMPLATE = """
             <button onclick="window.location.href='/cards'" style="border-color:#f59e0b;color:#fbbf24;background:rgba(245,158,11,0.14);font-weight:700;">🃏 Cards</button>
             <button onclick="window.location.href='/compare'" style="border-color:#10b981;color:#34d399;background:rgba(16,185,129,0.14);font-weight:700;">🔬 3D Lab</button>
             <button onclick="window.location.href='/tpp'" style="border-color:#f43f5e;color:#fb7185;background:rgba(244,63,94,0.14);font-weight:700;">🌡️ TPP Lab</button>
+            <a href="/cellgemma" style="display:inline-flex;align-items:center;padding:5px 10px;border-radius:6px;border:1px solid #34d399;color:#6ee7b7;background:rgba(16,185,129,0.14);font-weight:700;font-size:0.78rem;text-decoration:none;">🧬 CellGemma</a>
             <button onclick="window.location.href='/telemetry'" style="border-color:#c084fc;color:#e9d5ff;background:rgba(192,132,252,0.18);font-weight:700;">📊 Telemetry</button>
         </div>
     </div>
@@ -1538,8 +1547,9 @@ HTML_TEMPLATE = """
                             <span style="font-size:0.82rem;font-weight:600;color:#38bdf8;">3D Rigid-Body Fusion (<code>translate_and_merge_pdb_chains</code>)</span>
                             <button type="button" class="info-btn" commandfor="info-3d-fusion" command="toggle-popover" aria-label="How to read the 3D Rigid-Body Fusion Viewer">i</button>
                         </div>
-                        <div style="display:flex;align-items:center;gap:6px;">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                             <span class="badge" id="globular-badge">Rg: —</span>
+                            <button type="button" class="fs-btn" id="btn-toggle-trifusion" aria-pressed="false" style="border-color:#34d399;color:#6ee7b7;">🔺 3-Chain Trifusion (M1+M2+M3)</button>
                             <button type="button" class="fs-btn" command="show-modal" commandfor="fusion-fs-dialog" onclick="syncFullScreenViewer()">⛶ Full Screen &amp; Phases</button>
                         </div>
                     </div>
@@ -1565,6 +1575,10 @@ HTML_TEMPLATE = """
                     </div>
                     <pre id="sql-preview" style="background:#090d16;border:1px solid #1e293b;color:#a5f3fc;font-size:0.72rem;padding:8px;border-radius:6px;overflow-x:auto;margin:8px 0 0 0;"></pre>
                 </div>
+            </div>
+            <div id="main-cellgemma-strip" role="status" aria-live="polite" style="margin-top:10px;padding:8px 12px;background:#060d1c;border:1px solid #1e293b;border-left:3px solid #34d399;border-radius:8px;font-size:0.76rem;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span id="main-cg-summary">🧬 CellGemma Virtual Cell Gate: Loading Chimera (M1⊕M2) vs. Trifusion (M1⊕M2⊕M3) validation…</span>
+                <a id="main-cg-lab-link" href="/cellgemma" style="color:#38bdf8;font-weight:700;text-decoration:none;white-space:nowrap;">Open CellGemma Lab ↗</a>
             </div>
         </div>
     </div>
@@ -3586,13 +3600,77 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                     if (!molViewer) {
                         molViewer = $3Dmol.createViewer(el, { backgroundColor: '#020617' });
                     }
-                    applyPhaseStyleToViewer(molViewer, data.merged_pdb, currentPhaseIdx);
-                    if (fsDialog.open && fsMolViewer) {
-                        applyPhaseStyleToViewer(fsMolViewer, data.merged_pdb, currentPhaseIdx);
+                    if (window.__trifusionModeActive) {
+                        loadAndRenderMainTrifusion(anchorId, scissorId, pid);
+                    } else {
+                        applyPhaseStyleToViewer(molViewer, data.merged_pdb, currentPhaseIdx);
+                        if (fsDialog.open && fsMolViewer) {
+                            applyPhaseStyleToViewer(fsMolViewer, data.merged_pdb, currentPhaseIdx);
+                        }
                     }
                     renderPhaseWalkthrough();
+                    refreshMainCellGemmaStrip(pid);
                 });
         }
+
+        window.__trifusionModeActive = false;
+
+        function loadAndRenderMainTrifusion(anchorId, scissorId, pid) {
+            fetch(`/api/trifusion_3d?anchor=${encodeURIComponent(anchorId)}&scissor=${encodeURIComponent(scissorId)}&pipeline=${encodeURIComponent(pid)}`)
+                .then(r => r.json())
+                .then(td => {
+                    if (!td || td.status !== 'ok' || !molViewer) return;
+                    molViewer.clear();
+                    molViewer.addModel(td.trifusion_pdb, 'pdb');
+                    molViewer.setStyle({ chain: 'A' }, { cartoon: { color: '#38bdf8' } });
+                    molViewer.setStyle({ chain: 'B' }, { cartoon: { color: '#f59e0b' } });
+                    molViewer.setStyle({ chain: 'C' }, { cartoon: { color: '#34d399' } });
+                    molViewer.zoomTo();
+                    molViewer.render();
+                    const tg = td.trifusion_globular || {};
+                    document.getElementById('globular-badge').textContent =
+                        `3-Chain Trifusion · Cα: ${tg.ca_count} | Rg: ${Number(tg.radius_of_gyration || 0).toFixed(1)} Å | Flory: ${Number(tg.compactness_ratio || 0).toFixed(2)} (${td.min_interchain_ca_angstrom}Å)`;
+                    document.getElementById('inline-phase-desc').textContent =
+                        `3-Chain Triangular Trifusion Active: Chain A (${td.m2_id} Cyan Scissor) ⊕ Chain B (${td.m1_id} Gold Anchor) ⊕ Chain C (${td.m3_id} Emerald Sink) at ≥28.0 Å inter-domain clearance.`;
+                });
+        }
+
+        function refreshMainCellGemmaStrip(pid) {
+            const sumEl = document.getElementById('main-cg-summary');
+            const lnkEl = document.getElementById('main-cg-lab-link');
+            if (lnkEl) lnkEl.href = '/cellgemma?pipeline=' + encodeURIComponent(pid);
+            if (!sumEl) return;
+            fetch('/api/cellgemma/validations?pipeline=' + encodeURIComponent(pid))
+                .then(r => r.json())
+                .then(d => {
+                    const v = (d && d.validations && d.validations[0]) ? d.validations[0] : null;
+                    if (!v) return;
+                    const deltaTxt = v.validation_mode === 'therapeutic_epistasis'
+                        ? `Epistasis Synergy ${(v.trifusion_synergy_gain >= 0 ? '+' : '') + Number(v.trifusion_synergy_gain).toFixed(3)}`
+                        : `Sink Stress Detox ${(v.stress_detox_relief >= 0 ? '+' : '') + Number(v.stress_detox_relief).toFixed(3)} LFC`;
+                    sumEl.textContent =
+                        `🧬 CellGemma Virtual Cell (${v.m1_id}·${v.m2_id}·${v.m3_id}): 2Ch Flory ${Number(v.chimera_flory_ratio).toFixed(2)} → 3Ch Trifusion ${Number(v.trifusion_flory_ratio).toFixed(2)} · ${deltaTxt} · Score ${Number(v.composite_cellular_score).toFixed(3)} [${v.cellular_gate_verdict}]`;
+                })
+                .catch(() => {});
+        }
+
+        (function initMainTrifusionToggle() {
+            const btn = document.getElementById('btn-toggle-trifusion');
+            if (!btn) return;
+            btn.addEventListener('click', () => {
+                window.__trifusionModeActive = !window.__trifusionModeActive;
+                btn.setAttribute('aria-pressed', window.__trifusionModeActive ? 'true' : 'false');
+                const pid = document.getElementById('pipeline-select').value;
+                if (window.__trifusionModeActive && activeAnchor && activeScissor) {
+                    loadAndRenderMainTrifusion(activeAnchor.id, activeScissor.id, pid);
+                } else if (currentComplex3D && molViewer) {
+                    document.getElementById('globular-badge').textContent =
+                        `Cα: ${currentComplex3D.globular.ca_count} | pLDDT: ${currentComplex3D.globular.mean_plddt.toFixed(1)} | Rg: ${currentComplex3D.globular.radius_of_gyration.toFixed(1)} Å`;
+                    applyPhaseStyleToViewer(molViewer, currentComplex3D.merged_pdb, currentPhaseIdx);
+                    renderPhaseWalkthrough();
+                }
+            });
+        })();
 
         (function() {
             const urlParams = new URLSearchParams(window.location.search);

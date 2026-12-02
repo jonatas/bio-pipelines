@@ -5468,6 +5468,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             <a class="tel-btn" style="border-color:#10b981; color:#34d399;" href="/compare">🔬 3D Lab</a>
             <a class="tel-btn" style="border-color:#0ea5e9; color:#38bdf8;" href="/galaxy">🌌 3D Galaxy</a>
             <a class="tel-btn" style="border-color:#f43f5e; color:#fb7185;" href="/tpp">🌡️ TPP Lab</a>
+            <a class="tel-btn" style="border-color:#34d399; color:#6ee7b7; background:rgba(16,185,129,0.14);" href="/cellgemma">🧬 CellGemma</a>
         </div>
     </header>
 

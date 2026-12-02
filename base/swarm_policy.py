@@ -783,8 +783,8 @@ def scout_compiled_pipeline_frontier_nodes(
                           AND s.module_role = 'M2_Scissor'
                           AND p.embedding IS NOT NULL
                         ORDER BY
-                            md5(s.uniprot_id || EXTRACT(MINUTE FROM NOW())::int::text) ASC
-                        LIMIT 8
+                            md5(s.uniprot_id || (EXTRACT(EPOCH FROM NOW())::bigint / 5)::text) ASC
+                        LIMIT 14
                     )
                 ),
                 hnsw_scout AS (
@@ -813,10 +813,10 @@ def scout_compiled_pipeline_frontier_nodes(
                             WHERE p2.uniprot_id <> rh.hub_uid
                               AND p2.name LIKE '%%OS=%%'
                             ORDER BY p2.embedding <=> rh.hub_emb ASC
-                            LIMIT 240
+                            LIMIT %s
                         ) h
                         WHERE length(h.sequence) BETWEEN 55 AND 900
-                          AND h.dist <= 0.48
+                          AND h.dist <= %s
                           AND (
                               %s <> 'kaist-colorectal-cancer-reversion'
                               OR split_part(split_part(h.name, 'OS=', 2), ' ', 1) = ANY(ARRAY[
@@ -883,7 +883,14 @@ def scout_compiled_pipeline_frontier_nodes(
                 FROM hnsw_scout hs
                 ORDER BY hs.cand_uid, hs.vec_dist ASC;
                 """,
-                (want_m1, pipeline_id, want_m2, pipeline_id, pipeline_id, pipeline_id, pipeline_id, per_role),
+                (
+                    want_m1, pipeline_id,
+                    want_m2, pipeline_id,
+                    pipeline_id,
+                    1000 if pipeline_id == "kaist-colorectal-cancer-reversion" else 240,
+                    0.58 if pipeline_id == "kaist-colorectal-cancer-reversion" else 0.48,
+                    pipeline_id, pipeline_id, per_role,
+                ),
             )
             rows = cur.fetchall()
             cur.execute(
@@ -949,7 +956,7 @@ def graduate_pipeline_discoveries_to_atlas(
                         ws.vdist AS vector_distance
                     FROM wave_scout ws
                     JOIN proteins p ON p.uniprot_id = ws.uid
-                    WHERE ws.vdist <= 0.54
+                    WHERE ws.vdist <= 0.58
                       AND length(p.sequence) BETWEEN 55 AND 900
                     ORDER BY ws.uid, ws.fam, ws.vdist ASC
                 ),

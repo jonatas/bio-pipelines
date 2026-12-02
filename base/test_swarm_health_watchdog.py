@@ -48,13 +48,17 @@ class TestSwarmHealthWatchdog(unittest.TestCase):
         self.assertIn(data["status"], ("healthy", "attention", "warning", "critical"))
         self.assertGreaterEqual(data["health_score"], 0)
         self.assertLessEqual(data["health_score"], 100)
-        self.assertEqual(data["counts"]["total"], 9)
-        self.assertEqual(len(data["checks"]), 9)
+        self.assertEqual(data["counts"]["total"], 10)
+        self.assertEqual(len(data["checks"]), 10)
         self.assertGreaterEqual(len(data["pipeline_audit"]), 11)
 
         pg_chk = next(c for c in data["checks"] if c["id"] == "pg_engine_and_pool")
         self.assertEqual(pg_chk["status"], "healthy")
         self.assertGreater(pg_chk["metrics"]["pg_bio_rust_functions"], 200)
+
+        cg_chk = next(c for c in data["checks"] if c["id"] == "cellgemma_virtual_cell_gate")
+        self.assertEqual(cg_chk["status"], "healthy")
+        self.assertEqual(cg_chk["metrics"]["validated_pipelines"], 12)
 
     def test_detects_and_remediates_misconfigurations_and_drift(self):
         # Inject 3 synthetic issues:
