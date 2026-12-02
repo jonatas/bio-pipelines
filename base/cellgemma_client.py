@@ -111,6 +111,29 @@ GENE_ANNOTATIONS: dict[str, tuple[str, str]] = {
     "ATF4": ("nucleus", "Integrated Stress Response TF"),
     "TXNRD1": ("cytoplasm", "Thioredoxin Reductase Redox Shield"),
     "HMOX1": ("cytoplasm", "Heme Oxygenase-1 Oxidative Stress"),
+    "ANXA1": ("surface", "Annexin A1 Anti-Inflammatory Shield"),
+    "AQP3": ("surface", "Aquaporin-3 Barrier Hydration Pore"),
+    "GDF15": ("surface", "GDF15 Mitochondrial Stress Cytokine"),
+    "BBC3": ("cytoplasm", "PUMA Pro-Apoptotic BH3 Sensor"),
+    "PMAIP1": ("cytoplasm", "NOXA Apoptotic Stress Trigger"),
+    "BAX": ("cytoplasm", "BAX Mitochondrial Pore Effector"),
+    "TRIB3": ("nucleus", "TRIB3 ER-Stress Kinase Brake"),
+    "PPP1R15A": ("cytoplasm", "GADD34 eIF2a Stress Feedback"),
+    "ERN1": ("cytoplasm", "IRE1a Unfolded-Protein Sensor"),
+    "SQSTM1": ("cytoplasm", "p62 Autophagy Cargo Receptor"),
+    "HSP90B1": ("cytoplasm", "Grp94 ER Folding Chaperone"),
+    "HSPD1": ("cytoplasm", "HSP60 Mitochondrial Chaperonin"),
+    "HSPE1": ("cytoplasm", "HSP10 Mitochondrial Co-Chaperonin"),
+    "HSPA8": ("cytoplasm", "HSC70 Constitutive Chaperone"),
+    "MKI67": ("nucleus", "Ki-67 Mitotic Proliferation Marker"),
+    "TOP2A": ("nucleus", "Topoisomerase IIa Replication Motor"),
+    "PCNA": ("nucleus", "PCNA DNA Replication Clamp"),
+    "MDK": ("surface", "Midkine Lineage Remodeling Factor"),
+    "HBA1": ("cytoplasm", "Adult Alpha-Globin Chain"),
+    "SLC25A37": ("cytoplasm", "Mitoferrin-1 Heme Iron Importer"),
+    "HLA-A": ("surface", "HLA-A Class I Antigen Heavy Chain"),
+    "MAGEA10": ("surface", "MAGE-A10 Unmasked Tumor Antigen"),
+    "PAGE5": ("surface", "PAGE5 Demethylated Antigen"),
 }
 
 
@@ -167,8 +190,11 @@ def _resolve_hf_token() -> str:
 
 def _http_fetch_bytes(url: str, timeout: int = 25, method: str = "GET", headers: dict[str, str] | None = None, body: bytes | None = None) -> bytes:
     """IPv4-preferring HTTPS helper avoiding macOS dual-stack IPv6 SSL handshake stalls."""
+    merged_headers = {"User-Agent": "bio-pipelines-cellgemma/1.0"}
+    if headers:
+        merged_headers.update(headers)
     cmd = ["curl", "-4", "-sSL", "--max-time", str(timeout), "-X", method]
-    for k, v in (headers or {}).items():
+    for k, v in merged_headers.items():
         cmd.extend(["-H", f"{k}: {v}"])
     if body is not None:
         cmd.extend(["--data-binary", "@-"])
@@ -308,9 +334,11 @@ def ensure_cellgemma_tables(conn: psycopg.Connection) -> None:
                 chimera_ca_count INT NOT NULL DEFAULT 0,
                 chimera_rg_angstrom DOUBLE PRECISION NOT NULL DEFAULT 0.0,
                 chimera_flory_ratio DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                chimera_elongation DOUBLE PRECISION NOT NULL DEFAULT 0.0,
                 trifusion_ca_count INT NOT NULL DEFAULT 0,
                 trifusion_rg_angstrom DOUBLE PRECISION NOT NULL DEFAULT 0.0,
                 trifusion_flory_ratio DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                trifusion_elongation DOUBLE PRECISION NOT NULL DEFAULT 0.0,
                 structural_gate_pass BOOLEAN NOT NULL DEFAULT TRUE,
                 chimera_perturbation_hash TEXT,
                 trifusion_perturbation_hash TEXT,
@@ -329,6 +357,10 @@ def ensure_cellgemma_tables(conn: psycopg.Connection) -> None:
                 signature_genes_json JSONB NOT NULL DEFAULT '{}'::jsonb,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+
+            ALTER TABLE bio_chimera_trifusion_validations
+                ADD COLUMN IF NOT EXISTS chimera_elongation DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                ADD COLUMN IF NOT EXISTS trifusion_elongation DOUBLE PRECISION NOT NULL DEFAULT 0.0;
 
             CREATE INDEX IF NOT EXISTS idx_cg_val_pipeline
                 ON bio_chimera_trifusion_validations (pipeline_id, composite_cellular_score DESC);
@@ -553,11 +585,11 @@ class CellGemmaClient:
         predicted_expr = baseline + residual_vec
         predicted_lfc = predicted_expr - ctrl_expr
 
-        def _panel_mean(gene_set: set[str]) -> float:
+        def _panel_stats(gene_set: set[str]) -> tuple[float, int]:
             vals = [float(predicted_lfc[g2i[g]]) for g in gene_set if g in g2i and g in seen]
             if not vals:
-                vals = [float(predicted_lfc[g2i[g]]) for g in gene_set if g in g2i]
-            return round(float(np.mean(vals)) if vals else 0.0, 4)
+                return 0.0, 0
+            return round(float(np.mean(vals)), 4), len(vals)
 
         def _format_entries(g_list: list[str], sign_char: str) -> list[dict[str, Any]]:
             items = []
@@ -577,16 +609,19 @@ class CellGemmaClient:
                         "residual": round(float(residual_vec[idx]), 4),
                     }
                 )
-            items.sort(key=lambda e: -abs(e["residual"]))
+            if sign_char == "+":
+                items.sort(key=lambda e: (-e["lfc"], -abs(e["residual"])))
+            else:
+                items.sort(key=lambda e: (e["lfc"], -abs(e["residual"])))
             return items
 
         up_entries = _format_entries(up, "+")
         down_entries = _format_entries(down, "-")
 
-        prolif_lfc = _panel_mean(PROLIFERATION_GENES)
-        diff_lfc = _panel_mean(DIFFERENTIATION_AND_IMMUNE_GENES)
-        emt_lfc = _panel_mean(EMT_INVASION_GENES)
-        stress_lfc = _panel_mean(CELLULAR_STRESS_TOX_GENES)
+        prolif_lfc, prolif_hits = _panel_stats(PROLIFERATION_GENES)
+        diff_lfc, diff_hits = _panel_stats(DIFFERENTIATION_AND_IMMUNE_GENES)
+        emt_lfc, emt_hits = _panel_stats(EMT_INVASION_GENES)
+        stress_lfc, stress_hits = _panel_stats(CELLULAR_STRESS_TOX_GENES)
 
         lead_up = ", ".join(f"{e['sym']} ({e['lfc']:+.2f})" for e in up_entries[:3]) or "none"
         lead_dn = ", ".join(f"{e['sym']} ({e['lfc']:+.2f})" for e in down_entries[:3]) or "none"
@@ -599,6 +634,12 @@ class CellGemmaClient:
             "diff_immune_lfc_mean": diff_lfc,
             "emt_invasion_lfc_mean": emt_lfc,
             "er_stress_tox_lfc_mean": stress_lfc,
+            "panel_hits": {
+                "prolif": prolif_hits,
+                "diff_immune": diff_hits,
+                "emt_invasion": emt_hits,
+                "er_stress_tox": stress_hits,
+            },
             "top_up": up_entries[:15],
             "top_down": down_entries[:15],
             "verdict_headline": headline,

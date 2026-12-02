@@ -164,6 +164,9 @@ class TestCellGemmaIntegration(unittest.TestCase):
             self.assertEqual(chains_chim, ["A", "B"])
             self.assertEqual(chains_trif, ["A", "B", "C"])
             self.assertGreaterEqual(s_res["min_interchain_ca_angstrom"], 27.5)
+            self.assertLessEqual(s_res["trifusion_flory_ratio"], 2.65)
+            self.assertLessEqual(s_res["trifusion_elongation"], 2.20)
+            self.assertLess(s_res["trifusion_elongation"], s_res["chimera_elongation"])
             self.assertTrue(s_res["structural_gate_pass"])
 
             cached = fetch_cached_validations(conn=conn)

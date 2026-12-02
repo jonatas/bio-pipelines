@@ -291,7 +291,7 @@ def _open_pdb_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
-def load_structure_pdb(uniprot_id: str, role: str = "scissor") -> str:
+def load_structure_pdb_with_source(uniprot_id: str, role: str = "scissor") -> tuple[str, str]:
     uid = (uniprot_id or "").strip()
     candidates = [
         MODELS_DIR / f"AF-{uid}-F1-model_v6.pdb",
@@ -303,7 +303,7 @@ def load_structure_pdb(uniprot_id: str, role: str = "scissor") -> str:
     for base_p in candidates:
         for cand in (base_p, Path(str(base_p) + ".gz")):
             if cand.is_file() and cand.stat().st_size > 0:
-                return _open_pdb_text(cand)
+                return _open_pdb_text(cand), "alphafold_local"
 
     SHARED_STRUCTURES_DIR.mkdir(parents=True, exist_ok=True)
     cached_p = SHARED_STRUCTURES_DIR / f"AF-{uid}.pdb"
@@ -311,11 +311,11 @@ def load_structure_pdb(uniprot_id: str, role: str = "scissor") -> str:
         for ver in ("v6", "v4"):
             url = f"https://alphafold.ebi.ac.uk/files/AF-{uid}-F1-model_{ver}.pdb"
             try:
-                raw = _http_fetch_bytes(url, timeout=5)
+                raw = _http_fetch_bytes(url, timeout=6)
                 txt = raw.decode("utf-8", errors="ignore")
                 if "ATOM  " in txt:
                     cached_p.write_text(txt, encoding="utf-8")
-                    return txt
+                    return txt, f"alphafold_ebi_{ver}"
             except Exception:
                 continue
 
@@ -327,7 +327,12 @@ def load_structure_pdb(uniprot_id: str, role: str = "scissor") -> str:
             fb = SHARED_STRUCTURES_DIR / "dehalogenase.pdb"
     else:
         fb = SHARED_STRUCTURES_DIR / "dehalogenase.pdb"
-    return fb.read_text(encoding="utf-8", errors="ignore")
+    return fb.read_text(encoding="utf-8", errors="ignore"), "fallback_scaffold"
+
+
+def load_structure_pdb(uniprot_id: str, role: str = "scissor") -> str:
+    txt, _src = load_structure_pdb_with_source(uniprot_id, role=role)
+    return txt
 
 
 def _extract_chain_ca_coords(pdb_text: str) -> dict[str, np.ndarray]:
@@ -428,9 +433,9 @@ def assemble_chimera_and_trifusion_3d(
     `translate_and_merge_pdb_chains` and the 3-Chain Triangular Substrate-Channeling Trifusion
     (`M2_Scissor [A] ⊕ M1_Anchor [B] ⊕ M3_Sink [C]`), evaluating `evaluate_globular_compactness` on both.
     """
-    pdb_m1 = load_structure_pdb(m1_id, "anchor")
-    pdb_m2 = load_structure_pdb(m2_id, "scissor")
-    pdb_m3 = load_structure_pdb(m3_id, "sink")
+    pdb_m1, src_m1 = load_structure_pdb_with_source(m1_id, "anchor")
+    pdb_m2, src_m2 = load_structure_pdb_with_source(m2_id, "scissor")
+    pdb_m3, src_m3 = load_structure_pdb_with_source(m3_id, "sink")
 
     with conn.cursor() as cur:
         cur.execute(
@@ -460,10 +465,15 @@ def assemble_chimera_and_trifusion_3d(
 
     chim_ratio = round(float(chimera_glob.get("compactness_ratio", 0.0)), 4)
     trif_ratio = round(float(trifusion_glob.get("compactness_ratio", 0.0)), 4)
-    # 3-domain triangular metabolon has ideal globular-tethered Flory ratio in [1.35, 2.85] and >=27.5 Å clearance
+    chim_elong = round(float(chimera_glob.get("elongation", 0.0)), 4)
+    trif_elong = round(float(trifusion_glob.get("elongation", 0.0)), 4)
+    # Dual 3D Gate: Flory ratio in [1.20, 2.65] (allows IDR tails, blocks spaghetti),
+    # PCA eigenvalue elongation sqrt(lambda_0 / lambda_1) <= 2.20 (blocks 1D collinear domain rods),
+    # and >= 27.5 Å clash-free inter-chain C-alpha clearance.
     structural_pass = bool(
         min_ca_clearance >= (clearance_angstroms - 0.5)
-        and 1.20 <= trif_ratio <= 2.95
+        and 1.20 <= trif_ratio <= 2.65
+        and trif_elong <= 2.20
         and int(trifusion_glob.get("ca_count", 0)) > int(chimera_glob.get("ca_count", 0))
     )
 
@@ -478,12 +488,28 @@ def assemble_chimera_and_trifusion_3d(
         "chimera_ca_count": int(chimera_glob.get("ca_count", 0)),
         "chimera_rg_angstrom": round(float(chimera_glob.get("radius_of_gyration", 0.0)), 2),
         "chimera_flory_ratio": chim_ratio,
+        "chimera_elongation": chim_elong,
         "trifusion_ca_count": int(trifusion_glob.get("ca_count", 0)),
         "trifusion_rg_angstrom": round(float(trifusion_glob.get("radius_of_gyration", 0.0)), 2),
         "trifusion_flory_ratio": trif_ratio,
+        "trifusion_elongation": trif_elong,
         "min_interchain_ca_angstrom": min_ca_clearance,
         "structural_gate_pass": structural_pass,
+        "pdb_sources": {"m1": src_m1, "m2": src_m2, "m3": src_m3},
     }
+
+
+def _scan_local_pdb_accessions() -> set[str]:
+    found: set[str] = set()
+    for d in (SHARED_STRUCTURES_DIR, MODELS_DIR):
+        if d.is_dir():
+            for p in d.iterdir():
+                nm = p.name
+                if nm.endswith((".pdb", ".pdb.gz")):
+                    u = nm.replace("AF-", "").split("-F1-model")[0].replace(".pdb.gz", "").replace(".pdb", "")
+                    if u:
+                        found.add(u)
+    return found
 
 
 def resolve_pipeline_lead_triad(conn: psycopg.Connection, pipeline_id: str) -> tuple[str, str, str]:
@@ -491,28 +517,49 @@ def resolve_pipeline_lead_triad(conn: psycopg.Connection, pipeline_id: str) -> t
     m1 = spec["default_m1"]
     m2 = spec["default_m2"]
     m3 = spec["default_m3"]
+    local_pdbs = _scan_local_pdb_accessions()
     with conn.cursor() as cur:
-        for role, attr in (("M1_Anchor", "m1"), ("M2_Scissor", "m2"), ("M3_Sink", "m3")):
+        for role, attr, role_tag in (("M1_Anchor", "m1", "anchor"), ("M2_Scissor", "m2", "scissor"), ("M3_Sink", "m3", "sink")):
             cur.execute(
                 """
-                SELECT uniprot_id
+                SELECT uniprot_id, (subtype = 'Puzzle_Locked_Domain') AS is_locked
                 FROM bio_domain_atlas
                 WHERE pipeline_family = %s
                   AND module_role = %s
                   AND subtype IS DISTINCT FROM 'Swarm_Live_Discovery'
                 ORDER BY (subtype = 'Puzzle_Locked_Domain') DESC, id ASC
-                LIMIT 1;
+                LIMIT 12;
                 """,
                 (pipeline_id, role),
             )
-            r = cur.fetchone()
-            if r and r[0]:
+            cands = cur.fetchall()
+            chosen = None
+            # 1. Locked puzzle domain or local AlphaFold PDB already on disk
+            for uid_val, is_lck in cands:
+                u_str = str(uid_val or "").strip()
+                if u_str and (is_lck or u_str in local_pdbs):
+                    _txt, src = load_structure_pdb_with_source(u_str, role_tag)
+                    if src != "fallback_scaffold":
+                        chosen = u_str
+                        break
+            # 2. Otherwise try top curated candidates against AlphaFold EBI v6/v4
+            if not chosen:
+                for uid_val, _is_lck in cands[:4]:
+                    u_str = str(uid_val or "").strip()
+                    if u_str:
+                        _txt, src = load_structure_pdb_with_source(u_str, role_tag)
+                        if src != "fallback_scaffold":
+                            chosen = u_str
+                            break
+            if not chosen and cands:
+                chosen = str(cands[0][0])
+            if chosen:
                 if attr == "m1":
-                    m1 = str(r[0])
+                    m1 = chosen
                 elif attr == "m2":
-                    m2 = str(r[0])
+                    m2 = chosen
                 else:
-                    m3 = str(r[0])
+                    m3 = chosen
     return m1, m2, m3
 
 
@@ -629,6 +676,9 @@ def validate_pipeline_chimera_vs_trifusion(
             "trifusion_top_up": trif_cg["top_up"][:6],
             "trifusion_top_down": trif_cg["top_down"][:6],
             "min_interchain_ca_angstrom": struct_res["min_interchain_ca_angstrom"],
+            "pdb_sources": struct_res.get("pdb_sources", {}),
+            "chimera_inference_mode": chim_cg["inference_mode"],
+            "trifusion_inference_mode": trif_cg["inference_mode"],
             "probe": (
                 {
                     "label": spec["probe_perturbation"]["drug_name"],
@@ -643,9 +693,9 @@ def validate_pipeline_chimera_vs_trifusion(
 
         narrative = (
             f"{spec['mechanism_summary']} | 3D Gate: Chimera Rg={struct_res['chimera_rg_angstrom']}Å "
-            f"(Flory {struct_res['chimera_flory_ratio']:.2f}, {struct_res['chimera_ca_count']} Cα) → "
+            f"(Flory {struct_res['chimera_flory_ratio']:.2f}, Elong {struct_res['chimera_elongation']:.2f}, {struct_res['chimera_ca_count']} Cα) → "
             f"3-Chain Trifusion Rg={struct_res['trifusion_rg_angstrom']}Å "
-            f"(Flory {struct_res['trifusion_flory_ratio']:.2f}, {struct_res['trifusion_ca_count']} Cα, "
+            f"(Flory {struct_res['trifusion_flory_ratio']:.2f}, Elong {struct_res['trifusion_elongation']:.2f}, {struct_res['trifusion_ca_count']} Cα, "
             f"min clearance {struct_res['min_interchain_ca_angstrom']}Å)."
         )
 
@@ -655,8 +705,8 @@ def validate_pipeline_chimera_vs_trifusion(
                 INSERT INTO bio_chimera_trifusion_validations (
                     validation_id, pipeline_id, validation_mode,
                     m1_id, m2_id, m3_id,
-                    chimera_ca_count, chimera_rg_angstrom, chimera_flory_ratio,
-                    trifusion_ca_count, trifusion_rg_angstrom, trifusion_flory_ratio,
+                    chimera_ca_count, chimera_rg_angstrom, chimera_flory_ratio, chimera_elongation,
+                    trifusion_ca_count, trifusion_rg_angstrom, trifusion_flory_ratio, trifusion_elongation,
                     structural_gate_pass,
                     chimera_perturbation_hash, trifusion_perturbation_hash,
                     chimera_prolif_lfc, trifusion_prolif_lfc,
@@ -668,8 +718,8 @@ def validate_pipeline_chimera_vs_trifusion(
                 ) VALUES (
                     %s, %s, %s,
                     %s, %s, %s,
-                    %s, %s, %s,
-                    %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s,
                     %s,
                     %s, %s,
                     %s, %s,
@@ -683,9 +733,11 @@ def validate_pipeline_chimera_vs_trifusion(
                     chimera_ca_count = EXCLUDED.chimera_ca_count,
                     chimera_rg_angstrom = EXCLUDED.chimera_rg_angstrom,
                     chimera_flory_ratio = EXCLUDED.chimera_flory_ratio,
+                    chimera_elongation = EXCLUDED.chimera_elongation,
                     trifusion_ca_count = EXCLUDED.trifusion_ca_count,
                     trifusion_rg_angstrom = EXCLUDED.trifusion_rg_angstrom,
                     trifusion_flory_ratio = EXCLUDED.trifusion_flory_ratio,
+                    trifusion_elongation = EXCLUDED.trifusion_elongation,
                     structural_gate_pass = EXCLUDED.structural_gate_pass,
                     chimera_perturbation_hash = EXCLUDED.chimera_perturbation_hash,
                     trifusion_perturbation_hash = EXCLUDED.trifusion_perturbation_hash,
@@ -707,8 +759,8 @@ def validate_pipeline_chimera_vs_trifusion(
                 (
                     val_id, pipeline_id, mode,
                     m1_id, m2_id, m3_id,
-                    struct_res["chimera_ca_count"], struct_res["chimera_rg_angstrom"], struct_res["chimera_flory_ratio"],
-                    struct_res["trifusion_ca_count"], struct_res["trifusion_rg_angstrom"], struct_res["trifusion_flory_ratio"],
+                    struct_res["chimera_ca_count"], struct_res["chimera_rg_angstrom"], struct_res["chimera_flory_ratio"], struct_res["chimera_elongation"],
+                    struct_res["trifusion_ca_count"], struct_res["trifusion_rg_angstrom"], struct_res["trifusion_flory_ratio"], struct_res["trifusion_elongation"],
                     struct_res["structural_gate_pass"],
                     chim_cg["perturbation_hash"], trif_cg["perturbation_hash"],
                     c_prolif, t_prolif,
@@ -732,10 +784,15 @@ def validate_pipeline_chimera_vs_trifusion(
             "chimera_ca_count": struct_res["chimera_ca_count"],
             "chimera_rg_angstrom": struct_res["chimera_rg_angstrom"],
             "chimera_flory_ratio": struct_res["chimera_flory_ratio"],
+            "chimera_elongation": struct_res["chimera_elongation"],
             "trifusion_ca_count": struct_res["trifusion_ca_count"],
             "trifusion_rg_angstrom": struct_res["trifusion_rg_angstrom"],
             "trifusion_flory_ratio": struct_res["trifusion_flory_ratio"],
+            "trifusion_elongation": struct_res["trifusion_elongation"],
             "min_interchain_ca_angstrom": struct_res["min_interchain_ca_angstrom"],
+            "pdb_sources": struct_res.get("pdb_sources", {}),
+            "chimera_inference_mode": chim_cg["inference_mode"],
+            "trifusion_inference_mode": trif_cg["inference_mode"],
             "structural_gate_pass": struct_res["structural_gate_pass"],
             "chimera_prolif_lfc": c_prolif,
             "trifusion_prolif_lfc": t_prolif,
@@ -804,8 +861,8 @@ def fetch_cached_validations(
                     """
                     SELECT validation_id, pipeline_id, validation_mode,
                            m1_id, m2_id, m3_id,
-                           chimera_ca_count, chimera_rg_angstrom, chimera_flory_ratio,
-                           trifusion_ca_count, trifusion_rg_angstrom, trifusion_flory_ratio,
+                           chimera_ca_count, chimera_rg_angstrom, chimera_flory_ratio, chimera_elongation,
+                           trifusion_ca_count, trifusion_rg_angstrom, trifusion_flory_ratio, trifusion_elongation,
                            structural_gate_pass,
                            chimera_prolif_lfc, trifusion_prolif_lfc,
                            chimera_diff_lfc, trifusion_diff_lfc,
@@ -825,8 +882,8 @@ def fetch_cached_validations(
                     SELECT DISTINCT ON (pipeline_id)
                            validation_id, pipeline_id, validation_mode,
                            m1_id, m2_id, m3_id,
-                           chimera_ca_count, chimera_rg_angstrom, chimera_flory_ratio,
-                           trifusion_ca_count, trifusion_rg_angstrom, trifusion_flory_ratio,
+                           chimera_ca_count, chimera_rg_angstrom, chimera_flory_ratio, chimera_elongation,
+                           trifusion_ca_count, trifusion_rg_angstrom, trifusion_flory_ratio, trifusion_elongation,
                            structural_gate_pass,
                            chimera_prolif_lfc, trifusion_prolif_lfc,
                            chimera_diff_lfc, trifusion_diff_lfc,
@@ -841,7 +898,7 @@ def fetch_cached_validations(
             rows = cur.fetchall()
             out = []
             for r in rows:
-                sig = r[25] if isinstance(r[25], dict) else json.loads(r[25] or "{}")
+                sig = r[27] if isinstance(r[27], dict) else json.loads(r[27] or "{}")
                 out.append(
                     {
                         "validation_id": r[0],
@@ -853,24 +910,26 @@ def fetch_cached_validations(
                         "chimera_ca_count": int(r[6]),
                         "chimera_rg_angstrom": float(r[7]),
                         "chimera_flory_ratio": float(r[8]),
-                        "trifusion_ca_count": int(r[9]),
-                        "trifusion_rg_angstrom": float(r[10]),
-                        "trifusion_flory_ratio": float(r[11]),
-                        "structural_gate_pass": bool(r[12]),
-                        "chimera_prolif_lfc": float(r[13]),
-                        "trifusion_prolif_lfc": float(r[14]),
-                        "chimera_diff_lfc": float(r[15]),
-                        "trifusion_diff_lfc": float(r[16]),
-                        "chimera_stress_tox_lfc": float(r[17]),
-                        "trifusion_stress_tox_lfc": float(r[18]),
-                        "trifusion_synergy_gain": float(r[19]),
-                        "stress_detox_relief": float(r[20]),
-                        "composite_cellular_score": float(r[21]),
-                        "cellular_gate_verdict": r[22],
-                        "provider_used": r[23],
-                        "summary_narrative": r[24],
+                        "chimera_elongation": float(r[9]),
+                        "trifusion_ca_count": int(r[10]),
+                        "trifusion_rg_angstrom": float(r[11]),
+                        "trifusion_flory_ratio": float(r[12]),
+                        "trifusion_elongation": float(r[13]),
+                        "structural_gate_pass": bool(r[14]),
+                        "chimera_prolif_lfc": float(r[15]),
+                        "trifusion_prolif_lfc": float(r[16]),
+                        "chimera_diff_lfc": float(r[17]),
+                        "trifusion_diff_lfc": float(r[18]),
+                        "chimera_stress_tox_lfc": float(r[19]),
+                        "trifusion_stress_tox_lfc": float(r[20]),
+                        "trifusion_synergy_gain": float(r[21]),
+                        "stress_detox_relief": float(r[22]),
+                        "composite_cellular_score": float(r[23]),
+                        "cellular_gate_verdict": r[24],
+                        "provider_used": r[25],
+                        "summary_narrative": r[26],
                         "signature_genes": sig,
-                        "updated_at": r[26].isoformat() if r[26] else None,
+                        "updated_at": r[28].isoformat() if r[28] else None,
                     }
                 )
             return out
