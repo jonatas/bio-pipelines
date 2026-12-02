@@ -262,6 +262,7 @@ def run_declarative_compiler(rebuild_atlas: bool = False):
                 ("Biochar Water Remediation (NSAIDs:Dyes:Halide Herbicides)", 0.45, 0.35, 0.20, 18.5, 21.0, 12.5),
                 ("Cyanide Mine Tailings (Free CN-:Persulfide GSSH:Thiosulfate)", 0.44, 0.36, 0.20, 19.0, 22.5, 15.0),
                 ("Desalination Brine + Whey (Lactose:UDP-Glc:UDP-Gal)", 0.50, 0.30, 0.20, 17.5, 20.5, 14.5),
+                ("Topical Skin Volatile-Odor Sink (L-Lactate:Isovalerate:Hexenoate)", 0.55, 0.30, 0.15, 21.0, 16.5, 13.0),
             ]:
                 cur.execute(
                     "SELECT * FROM optimize_consortium_stoichiometry(%s, %s, %s, %s, %s, %s, 48.0);",

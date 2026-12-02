@@ -115,6 +115,17 @@ INSERT INTO bio_substrates (
     9.5,
     'Soda-Lake GalE 4-Epimerase (D3SWG7 x A0ABD5UZ94) + Glf Mutase (A0A1I1DB55) -> Rare UDP-Galactofuranose & Prebiotic Galacto-Oligosaccharides',
     'GalR / LacI Halophilic Sugar Sensor -> Bacterioruberin Carotenoid Beacon (A0A0W1R8L8)'
+),
+(
+    'skin-volatile-odor-sink',
+    'Topical Skin Sweat L-Lactic Acid (55%), Isovaleric Acid (30%) & 3-Methyl-2-Hexenoic Acid (15%) on Stratum Corneum (33°C, pH 5.4)',
+    'Alpha-Hydroxy & Branched Carboxylic Acid C(=O)-OH -> Ester',
+    315.0,
+    'CC(O)C(=O)OCC=C(C)CCC=C(C)C',
+    33.0,
+    5.4,
+    'WS/DGAT Wax-Ester Synthase (Q8GGG1) + Atf1 (P40353) + (R)-Linalool Synthase (D5SL78) -> Non-Attractant Sebum Esters & Monoterpenes',
+    'LldR L-Lactate Biosensor (P0ACL7) -> Commensal CrtM/CrtN Golden C30 Carotenoid Readout (Q4L976)'
 );
 
 -- Universal 4-Module Domain Atlas populated across the 2.34M protein space

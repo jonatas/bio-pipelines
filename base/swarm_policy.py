@@ -74,6 +74,11 @@ COMPILED_PIPELINE_DEFAULTS: list[tuple[str, str, int]] = [
         "Corn Stover Diferulate Bridges -> Bio-Vanillin",
         35,
     ),
+    (
+        "skin-volatile-odor-sink",
+        "Topical Skin-Commensal Sweat L-Lactate & Carboxylic Acids -> Non-Attractant Sebum Ester/Terpene Sink",
+        55,
+    ),
 ]
 
 COMPILED_PIPELINE_IDS = {row[0] for row in COMPILED_PIPELINE_DEFAULTS}

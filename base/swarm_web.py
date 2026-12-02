@@ -294,6 +294,29 @@ PIPELINE_PRESETS = {
         "sink_name": "MYB LxxLL (297..304 ELELLLMS) Blockade → EP300 (Q09472) Redirection to CDX2/HNF4A",
         "beacon_name": "Layer 22 Bit-Sliced 64-Way BENEIN Attractor Gate (Mask 7 → Mask 968 · 100.0% Reversion, Synergy +0.9413)",
     },
+    "skin-volatile-odor-sink": {
+        "title": "Topical Skin-Commensal Volatile-Odor Sink: Sweat L-Lactate & Branched VFAs -> Non-Attractant Sebum Ester & Linalool Film (33°C, pH 5.4)",
+        "temp_c": 33.0,
+        "ph": 5.4,
+        "smiles": "CC(O)C(=O)O",
+        "ref_smiles": "CC(O)C(=O)OCC=C(C)CCC=C(C)C",
+        "sub_label": "Sweat L-Lactate & Volatile Carboxylic Kairomones (µM)",
+        "int_label": "Transient Pyruvate / Lactoyl- & Isovaleryl-CoA Pool (µM)",
+        "prod_label": "Non-Attractant Geranyl Ester & (R)-Linalool Sebum Sink (µM)",
+        "kcat1": 28.0,
+        "km1": 320.0,
+        "kcat2": 55.0,
+        "km2": 24.5,
+        "ki": 18.5,
+        "boost": 9.4,
+        "f1": 0.55,
+        "f2": 0.30,
+        "f3": 0.15,
+        "target_bond": "α-Hydroxy & Branched Carboxylic Acid C(=O)–OH → Sebum Terpene/Wax Ester C(=O)–OR (315 kJ/mol)",
+        "linker_name": "GGGGSEAAAKGGGGS Non-Penetrating Corneocyte Tether (28.0 Å Separation)",
+        "sink_name": "WS/DGAT Wax-Ester Synthase (Q8GGG1) + Atf1 (P40353) + (R)-Linalool Synthase (D5SL78)",
+        "beacon_name": "LldR Sweat-Lactate Sensor (P0ACL7) → Commensal CrtM/CrtN Golden C30 Carotenoid (Q4L976) + ΔthyA Δalr",
+    },
 }
 
 
@@ -357,6 +380,7 @@ PIPELINE_TO_REGIME_CLASS = {
     "soda-lake-acetyl-chitin-upcycling": "haloalkaliphilic_brine_electrolyte",
     "smorf-hla-immunopeptidomics": "intracellular_peptide_presentation",
     "kaist-colorectal-cancer-reversion": "nuclear_chromatin_boolean_attractor",
+    "skin-volatile-odor-sink": "amphipathic_lignocellulose_terpene",
 }
 
 
@@ -1337,6 +1361,7 @@ HTML_TEMPLATE = """
                 <option value="smorf-hla-immunopeptidomics">9. 🧩 Dark-Proteome smORF -> HLA-I Surface Antigen &amp; CRISPR Screen (37°C, pH 7.2) [AUTO 4/4]</option>
                 <option value="soda-lake-acetyl-chitin-upcycling">10. 🧩 Soda-Lake Chitin -> Glucosamine via DUF5816 GNAT (45°C, pH 9.8) [AUTO 4/4]</option>
                 <option value="kaist-colorectal-cancer-reversion">11. 🧬 KAIST BENEIN Colorectal Cancer Reversion -> Enterocyte Attractor (37°C, pH 7.4) [LAYER 22 AUTO 4/4]</option>
+                <option value="skin-volatile-odor-sink">12. 🧴 Topical Skin-Commensal Sweat L-Lactate &amp; VFAs -> Non-Attractant Sebum Ester/Linalool Sink (33°C, pH 5.4)</option>
             </select>
             <button onclick="resetSlidersToPreset()">Reset Preset</button>
             <div style="display:inline-flex;align-items:center;background:#020617;border:1px solid #334155;border-radius:6px;padding:2px 6px;" title="Press '/' anywhere to jump to any Atlas ID (e.g. A0A1S8AT22_A0A1H3IA37_pk1), UniProt accession, or Hypothesis code (HYP-...)">
@@ -3640,6 +3665,8 @@ def api_swarm():
                     SELECT unnest(
                         CASE WHEN %s = 'kaist-colorectal-cancer-reversion'
                              THEN ARRAY['Q9Y261', 'P10242', 'P35222', 'Q13485', 'Q99594', 'P49715', 'Q03135']
+                             WHEN %s = 'skin-volatile-odor-sink'
+                             THEN ARRAY['P19957', 'P05090', 'P31025', 'Q8CP02']
                              ELSE ARRAY[]::text[]
                         END
                     )
@@ -3679,7 +3706,7 @@ def api_swarm():
                 ORDER BY is_hub DESC, (uniprot_id = 'Q9Y261') DESC, (uniprot_id = 'P10242') DESC, is_new DESC, bucket ASC, gravy DESC
                 LIMIT 12;
                 """,
-                (pid, pid, pid),
+                (pid, pid, pid, pid),
             )
             anchors = [
                 {
@@ -3705,6 +3732,8 @@ def api_swarm():
                     SELECT unnest(
                         CASE WHEN %s = 'kaist-colorectal-cancer-reversion'
                              THEN ARRAY['Q92769', 'P70288', 'P56519', 'P10242']
+                             WHEN %s = 'skin-volatile-odor-sink'
+                             THEN ARRAY['Q8CMZ0', 'Q6A9C3', 'Q44467', 'P59390', 'P33232', 'O31826']
                              ELSE ARRAY['P80042']::text[]
                         END
                     )
@@ -3747,7 +3776,7 @@ def api_swarm():
                 ORDER BY is_hub DESC, (uniprot_id = 'Q92769') DESC, is_new DESC, bucket ASC, entropy DESC
                 LIMIT 16;
                 """,
-                (pid, pid, preset["ph"], preset["ph"], pid),
+                (pid, pid, pid, preset["ph"], preset["ph"], pid),
             )
             scissors = [
                 {

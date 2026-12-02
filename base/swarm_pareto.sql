@@ -62,6 +62,18 @@ WITH candidate_domains AS (
     WHERE (name ILIKE '%carbohydrate-binding%' OR name ILIKE '%cellulose-binding%' OR name ILIKE '%hydrophobin%' OR uniprot_id IN ('M0GR98', 'A0ABD6CIW8'))
       AND sequence IS NOT NULL AND length(sequence) BETWEEN 40 AND 500
 
+    UNION ALL
+    SELECT 'skin-volatile-odor-sink', 'M1_Anchor', 'Stratum_Corneum_Lipocalin_Elafin_Anchor', uniprot_id, name, sequence
+    FROM proteins
+    WHERE (
+        uniprot_id IN ('P19957', 'P05090', 'P31025', 'Q8CP02', 'P43497', 'Q12127', 'P79073', 'Q0KD98', 'P82597')
+        OR (
+            split_part(split_part(name, 'OS=', 2), ' ', 1) IN ('Homo', 'Staphylococcus', 'Cutibacterium', 'Lactobacillus', 'Lactiplantibacillus', 'Saccharomyces', 'Cupriavidus', 'Trichoderma')
+            AND (name ILIKE '%lipocalin%' OR name ILIKE '%elafin%' OR name ILIKE '%apolipoprotein D%' OR name ILIKE '%LysM%' OR name ILIKE '%cell wall%' OR name ILIKE '%hydrophobin%' OR name ILIKE '%phasin%')
+        )
+    )
+      AND sequence IS NOT NULL AND length(sequence) BETWEEN 70 AND 460
+
     -- 2. Primary Bond Scissors (Module 2)
     UNION ALL
     SELECT 'ptfe-to-bioceramic', 'M2_Scissor', 'Dehalogenase', uniprot_id, name, sequence
@@ -110,6 +122,18 @@ WITH candidate_domains AS (
     WHERE (name ILIKE '%udp-glucose 4-epimerase%' OR name ILIKE '%epimerase/dehydratase%' OR uniprot_id IN ('D3SWG7', 'A0ABD5UZ94', 'A0A521F350', 'A0ABD5RHN9'))
       AND sequence IS NOT NULL AND length(sequence) BETWEEN 180 AND 550
 
+    UNION ALL
+    SELECT 'skin-volatile-odor-sink', 'M2_Scissor', 'Skin_Lactate_AcylCoA_Scissor_Swarm', uniprot_id, name, sequence
+    FROM proteins
+    WHERE (
+        uniprot_id IN ('Q8CMZ0', 'Q5HL31', 'Q6A9C3', 'Q44467', 'P33232', 'P59390', 'O31826', 'Q5HS07', 'Q43973', 'Q59091', 'A0A5N1I561')
+        OR (
+            split_part(split_part(name, 'OS=', 2), ' ', 1) IN ('Staphylococcus', 'Cutibacterium', 'Corynebacterium', 'Lactobacillus', 'Lactiplantibacillus', 'Aerococcus', 'Bacillus', 'Acinetobacter')
+            AND (name ILIKE '%L-lactate oxidase%' OR name ILIKE '%L-lactate dehydrogenase%' OR name ILIKE '%acyl-CoA synthetase%' OR name ILIKE '%CoA-transferase%')
+        )
+    )
+      AND sequence IS NOT NULL AND length(sequence) BETWEEN 180 AND 580
+
     -- 3. Equilibrium Sinks (Module 3)
     UNION ALL
     SELECT 'ptfe-to-bioceramic', 'M3_Sink', 'AMELX_Biomineral_Scaffold', uniprot_id, name, sequence
@@ -157,6 +181,18 @@ WITH candidate_domains AS (
     SELECT 'desalination-brine-upcycling', 'M3_Sink', 'FAD_Glf_Galactofuranose_Sink', uniprot_id, name, sequence
     FROM proteins
     WHERE (name ILIKE '%galactopyranose mutase%' OR name ILIKE '%gdp-mannose%' OR uniprot_id IN ('A0A1I1DB55', 'A0A0W1R8L8'))
+      AND sequence IS NOT NULL AND length(sequence) BETWEEN 180 AND 650
+
+    UNION ALL
+    SELECT 'skin-volatile-odor-sink', 'M3_Sink', 'WaxEster_Linalool_Terpene_Sink', uniprot_id, name, sequence
+    FROM proteins
+    WHERE (
+        uniprot_id IN ('Q8GGG1', 'P40353', 'P53296', 'D5SL78', 'B5GMG2', 'Q9K498', 'Q94JS8', 'O48935', 'Q2XSC5')
+        OR (
+            split_part(split_part(name, 'OS=', 2), ' ', 1) IN ('Acinetobacter', 'Marinobacter', 'Streptomyces', 'Saccharomyces', 'Lavandula', 'Mentha', 'Citrus')
+            AND (name ILIKE '%wax ester%' OR name ILIKE '%O-acyltransferase%' OR name ILIKE '%alcohol O-acetyltransferase%' OR name ILIKE '%linalool%' OR name ILIKE '%cineole%' OR name ILIKE '%terpene synthase%')
+        )
+    )
       AND sequence IS NOT NULL AND length(sequence) BETWEEN 180 AND 650
 
     -- 4. Optical Beacons (Module 4)

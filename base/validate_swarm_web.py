@@ -17,6 +17,7 @@ PIPELINES = [
     "biochar-water-remediation",
     "cyanide-mine-tailings",
     "desalination-brine-upcycling",
+    "skin-volatile-odor-sink",
 ]
 
 
