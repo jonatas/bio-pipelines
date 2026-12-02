@@ -1321,6 +1321,7 @@ def retro_feed_open_puzzle_frontier_nodes(conn, max_seeds: int = 12, target_puzz
             cur.execute("SELECT to_regclass('public.bio_pipeline_puzzles');")
             if cur.fetchone()[0] is None:
                 return []
+            cur.execute("SET LOCAL prism.nprobe = 12;")
             cur.execute("SET LOCAL hnsw.ef_search = 100;")
             cur.execute("SET LOCAL synchronous_commit = off;")
             pz_filter_sql = "AND p.puzzle_id = %s" if target_puzzle_id else ""
@@ -1353,8 +1354,8 @@ def retro_feed_open_puzzle_frontier_nodes(conn, max_seeds: int = 12, target_puzz
                       {pz_filter_sql}
                     ORDER BY p.puzzle_id, s_open.phase_number, s_locked.phase_number
                 ),
-                hnsw_candidates AS (
-                    SELECT
+                raw_puzzle_shortlist AS MATERIALIZED (
+                    SELECT DISTINCT ON (pt.puzzle_id, pt.missing_phase, cand.uniprot_id)
                         pt.puzzle_id,
                         pt.missing_phase,
                         pt.missing_role,
@@ -1388,8 +1389,16 @@ def retro_feed_open_puzzle_frontier_nodes(conn, max_seeds: int = 12, target_puzz
                             WHERE p2.uniprot_id <> pt.hub_uid
                               AND p2.name LIKE '%%OS=%%'
                             ORDER BY p2.embedding <=> pt.hub_emb ASC
-                            LIMIT 100
+                            LIMIT 180
                         ) h
+                        WHERE h.dist <= 0.58
+                          AND NOT EXISTS (
+                              SELECT 1 FROM orphan_discoveries od
+                              WHERE od.bait_id = pt.hub_uid
+                                AND od.orphan_id = h.uniprot_id
+                                AND od.family_name = ('Puzzle Retro-Feed (' || pt.puzzle_id || ' · Missing M' || pt.missing_phase::text || ')')
+                                AND od.status IN ('Explored', 'Exploring', 'Pending')
+                          )
                         ORDER BY
                             (
                                 split_part(split_part(h.name, 'OS=', 2), ' ', 1) = pt.target_genus
@@ -1405,10 +1414,27 @@ def retro_feed_open_puzzle_frontier_nodes(conn, max_seeds: int = 12, target_puzz
                                 OR (pt.missing_role = 'M4_Beacon' AND (length(h.sequence) <= 290 OR h.name ILIKE ANY(ARRAY['%%regulator%%','%%sensor%%','%%ArsR%%','%%MarR%%','%%NsrR%%','%%HTH%%','%%repressor%%','%%integrase%%','%%PhoU%%','%%TrkA%%','%%DUF%%','%%Uncharacterized%%'])))
                             ) DESC,
                             -- High-Ki Product-Release Policy: prioritize high-entropy exit loops (>=4.05 bits) on M2_Scissor and M3_Sink
-                            (pt.missing_role IN ('M2_Scissor', 'M3_Sink') AND shannon_entropy(h.sequence) >= 4.05) DESC,
+                            (pt.missing_role IN ('M2_Scissor', 'M3_Sink') AND sequence_entropy(h.sequence) >= 4.05) DESC,
                             h.dist ASC
                         LIMIT %s
                     ) cand ON TRUE
+                    ORDER BY pt.puzzle_id, pt.missing_phase, cand.uniprot_id, cand.dist ASC
+                ),
+                hnsw_candidates AS (
+                    SELECT *
+                    FROM raw_puzzle_shortlist rps
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM orphan_discoveries b
+                        WHERE b.bait_id = rps.next_bait_uid
+                          AND b.family_name = rps.fam_tag
+                        OFFSET 36 LIMIT 1
+                    )
+                    ORDER BY
+                        (NOT EXISTS (
+                            SELECT 1 FROM orphan_discoveries b0
+                            WHERE b0.bait_id = rps.next_bait_uid AND b0.family_name = rps.fam_tag
+                        )) DESC,
+                        rps.vec_dist ASC
                     LIMIT %s
                 ),
                 reenqueue_existing AS (
@@ -1456,7 +1482,8 @@ def retro_feed_open_puzzle_frontier_nodes(conn, max_seeds: int = 12, target_puzz
             rows = cur.fetchall()
             conn.commit()
             return rows[:max_seeds]
-        except Exception:
+        except Exception as exc:
+            print(f"[Puzzle Retro-Feed] Warning seeding open puzzles: {exc}")
             conn.rollback()
             return []
 
@@ -1611,11 +1638,17 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
     """
     t0 = time.perf_counter()
     current_node, family_name, cached_parent_org, _min_dist, _in_deg = node_tuple
+    fam_str = str(family_name or "")
+    is_kaist = fam_str.startswith("Pipeline Scout (kaist-colorectal-cancer-reversion")
+    is_targeted_policy = fam_str.startswith(("Pipeline Scout (", "Puzzle Retro-Feed ("))
     hnsw_candidate_window = max(72, (_PASS_RING + 1) * 12)
-    eff_ef = max(int(ef_search), hnsw_candidate_window + 16)
+    eff_nprobe = 16 if is_kaist else 12
+    eff_ef = max(int(ef_search), (256 if is_kaist else hnsw_candidate_window + 32))
+    max_dist = 0.64 if is_kaist else (0.58 if is_targeted_policy else 0.25)
+    step_headroom = max(64, int(neighbor_limit) * 5)
     with conn.cursor() as cur:
         try:
-            cur.execute("SET LOCAL prism.nprobe = 12;")
+            cur.execute(f"SET LOCAL prism.nprobe = {eff_nprobe};")
             cur.execute(f"SET LOCAL hnsw.ef_search = {eff_ef};")
             cur.execute("SET LOCAL synchronous_commit = off;")
             cur.execute("""
@@ -1655,7 +1688,14 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                         WHERE p2.uniprot_id <> pp.uniprot_id
                           AND p2.name LIKE '%%OS=%%'
                         ORDER BY p2.embedding <=> pp.embedding ASC
-                        LIMIT %s
+                        LIMIT (
+                            SELECT CASE
+                                WHEN %s THEN LEAST(1600, GREATEST(480, COUNT(*)::int * 10 + 240))
+                                WHEN %s THEN LEAST(960, GREATEST(%s, COUNT(*)::int + %s))
+                                ELSE GREATEST(%s, COUNT(*)::int + %s)
+                            END
+                            FROM existing_edges
+                        )
                     ) p ON TRUE
                     WHERE (p.embedding <=> pp.embedding) <= %s
                       AND (
@@ -1674,15 +1714,29 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                     ORDER BY (p.embedding <=> pp.embedding) ASC
                     LIMIT %s
                 ),
+                ranked_neighbors AS (
+                    SELECT
+                        rn.*,
+                        ROW_NUMBER() OVER (ORDER BY rn.dist ASC) AS nb_rn
+                    FROM raw_neighbors rn
+                ),
                 scored AS (
                     SELECT
                         rn.*,
-                        ROW_NUMBER() OVER (ORDER BY rn.dist ASC) AS nb_rn,
-                        EXISTS (
-                            SELECT 1 FROM orphan_discoveries b
-                            WHERE b.bait_id = rn.o_id
-                            OFFSET %s LIMIT 1
-                        ) AS target_already_expanded,
+                        CASE
+                            WHEN %s AND rn.nb_rn > 2 THEN TRUE
+                            WHEN %s THEN EXISTS (
+                                SELECT 1 FROM orphan_discoveries b
+                                WHERE b.bait_id = rn.o_id
+                                  AND b.family_name = %s
+                                OFFSET 24 LIMIT 1
+                            )
+                            ELSE EXISTS (
+                                SELECT 1 FROM orphan_discoveries b
+                                WHERE b.bait_id = rn.o_id
+                                OFFSET %s LIMIT 1
+                            )
+                        END AS target_already_expanded,
                         interface_complementarity(rn.o_emb::vector::real[], rn.b_emb::vector::real[]) AS icomp,
                         LEAST(GREATEST(
                             smith_waterman_score(LEFT(rn.b_seq, 500), LEFT(rn.o_seq, 500), 2, -1, -2)::double precision
@@ -1693,7 +1747,7 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                             / GREATEST(GREATEST(length(rn.b_seq), length(rn.o_seq))::double precision, 1.0) AS len_ratio,
                         sequence_entropy(rn.o_seq) AS ent,
                         chaperone_lineage_hash('SwarmExplore', rn.b_id, rn.o_seq, 1) AS lineage_id
-                    FROM raw_neighbors rn
+                    FROM ranked_neighbors rn
                 )
                 INSERT INTO orphan_discoveries (
                     family_name, bait_id, bait_organism, orphan_id, orphan_organism,
@@ -1723,13 +1777,21 @@ def expand_dense_node(conn, node_tuple: tuple, neighbor_limit: int = 12, ef_sear
                 cached_parent_org,
                 current_node,
                 current_node,
+                is_kaist,
+                is_targeted_policy,
                 hnsw_candidate_window,
-                0.42 if str(family_name or "").startswith("Pipeline Scout (") else 0.25,
-                str(family_name or "").startswith("Pipeline Scout (kaist-colorectal-cancer-reversion"),
+                step_headroom,
+                hnsw_candidate_window,
+                int(neighbor_limit) * 2,
+                max_dist,
+                is_kaist,
                 neighbor_limit,
+                is_targeted_policy,
+                is_targeted_policy,
+                fam_str,
                 _MAX_OUT_DEGREE,
-                family_name,
-                str(family_name or "").startswith("Pipeline Scout ("),
+                fam_str,
+                is_targeted_policy,
             ))
             inserted = cur.rowcount
 

@@ -3,8 +3,23 @@ import os
 import json
 import time
 import urllib.request
-from flask import Flask, render_template_string, jsonify, request
+from flask import Flask, Response, render_template_string, jsonify, request
 import psycopg
+
+try:
+    from base.pipeline_dossiers import (
+        build_jupyter_notebook_dict,
+        fetch_all_dossiers_map,
+        fetch_single_dossier,
+        sync_and_backfill_pipeline_dossiers,
+    )
+except ImportError:
+    from pipeline_dossiers import (
+        build_jupyter_notebook_dict,
+        fetch_all_dossiers_map,
+        fetch_single_dossier,
+        sync_and_backfill_pipeline_dossiers,
+    )
 
 try:
     from base.discovery_routes import app
@@ -520,8 +535,8 @@ HTML_TEMPLATE = """
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         }
 
-        #pareto-heatmap { width: 100%; height: 400px; }
-        #rk4-chart { width: 100%; height: 300px; }
+        #pareto-heatmap { width: 100%; height: 365px; }
+        #rk4-chart { width: 100%; height: 278px; }
 
         .sliders-row {
             display: grid;
@@ -1015,7 +1030,7 @@ HTML_TEMPLATE = """
         .kpi-item .k-val {
             color: #f8fafc;
             font-weight: 700;
-            font-size: 0.88rem;
+            font-size: 0.80rem;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -1024,12 +1039,21 @@ HTML_TEMPLATE = """
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         }
 
-        /* Responsive Table per modern-web-guidance `responsive-table` */
+        /* Responsive Table + Single-Line Overflow + Copy Button per modern-web-guidance */
+        @property --truncated {
+            syntax: "<integer>";
+            inherits: false;
+            initial-value: 0;
+        }
+        @keyframes truncated {
+            from, to { --truncated: 1; }
+        }
         .table-wrapper {
-            overflow: auto;
+            overflow-y: auto;
+            overflow-x: auto;
             width: 100%;
             max-inline-size: 100%;
-            max-block-size: min(320px, 60vh);
+            max-block-size: min(325px, 60vh);
             container-type: inline-size;
             border: 1px solid var(--border-color);
             border-radius: 8px;
@@ -1038,17 +1062,28 @@ HTML_TEMPLATE = """
             width: 100%;
             border-collapse: separate;
             border-spacing: 0;
-            font-size: 0.79rem;
+            font-size: 0.77rem;
             --label-1: "Rank";
             --label-2: "Anchor × Scissor";
             --label-3: "GRAVY";
             --label-4: "Pareto";
-            --label-5: "48h RK4 Yield";
+            --label-5: "48h Yield";
         }
+        table.pareto-leaderboard-table,
+        table.sc-widget-table {
+            table-layout: fixed;
+            inline-size: 100%;
+        }
+        table.pareto-leaderboard-table col.col-rank { width: 34px; }
+        table.pareto-leaderboard-table col.col-pair { width: auto; }
+        table.pareto-leaderboard-table col.col-gravy { width: 142px; }
+        table.pareto-leaderboard-table col.col-pareto { width: 64px; }
+        table.pareto-leaderboard-table col.col-yield { width: 118px; }
         caption {
             text-align: left;
-            padding: 8px 12px;
+            padding: 7px 10px;
             font-weight: 600;
+            font-size: 0.76rem;
             color: #cbd5e1;
             background: #020617;
             border-bottom: 1px solid var(--border-color);
@@ -1060,10 +1095,16 @@ HTML_TEMPLATE = """
             background: #020617;
         }
         th, td {
-            padding: 7px 10px;
+            padding: 6px 7px;
             text-align: left;
             border-bottom: 1px solid #1e293b;
             white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        table.pareto-leaderboard-table th:first-child,
+        table.pareto-leaderboard-table td:first-child {
+            padding-inline: 6px;
         }
         tbody th {
             position: sticky;
@@ -1074,22 +1115,176 @@ HTML_TEMPLATE = """
         }
         tbody tr { cursor: pointer; transition: background 0.12s; }
         tbody tr:hover { background: #1e293b; }
+        tbody tr:focus-visible { outline: 2px solid #38bdf8; outline-offset: -2px; background: #1e293b; }
         tbody tr.selected-row { background: rgba(56, 189, 248, 0.16); }
 
+        .trunc-name {
+            display: block;
+            min-inline-size: 0;
+            max-inline-size: 100%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            animation: truncated linear both;
+            animation-timeline: scroll(self inline);
+        }
+        .trunc-inline {
+            display: inline-block;
+            vertical-align: bottom;
+            max-inline-size: 185px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            animation: truncated linear both;
+            animation-timeline: scroll(self inline);
+        }
+        .trunc-name.truncated,
+        .trunc-inline.truncated {
+            --truncated: 1;
+            text-decoration: underline dotted rgba(148, 163, 184, 0.55);
+            text-underline-offset: 2px;
+        }
+        .trunc-name .org-sub {
+            color: #94a3b8;
+            font-size: 0.72rem;
+            font-weight: 400;
+        }
+
+        /* Top-layer hover-expand & copy pill (popover="manual" + Invoker `--copy`) */
+        .hover-expand-pill {
+            display: none;
+            position: fixed;
+            inset: auto;
+            margin: 0;
+            padding: 4px 6px 4px 9px;
+            border-radius: 7px;
+            background: #0f172a;
+            color: #f8fafc;
+            border: 1px solid #38bdf8;
+            box-shadow: 0 12px 30px rgba(2, 6, 23, 0.92);
+            z-index: 10000;
+            align-items: center;
+            gap: 7px;
+            inline-size: max-content;
+            min-inline-size: var(--pill-min-w, 120px);
+            max-inline-size: var(--pill-min-w, 260px);
+            interpolate-size: allow-keywords;
+            font-size: 0.77rem;
+            line-height: 1.35;
+        }
+        .hover-expand-pill:is(:popover-open, .\\:popover-open) {
+            display: inline-flex;
+        }
+        .hover-expand-pill.is-expanded {
+            max-inline-size: calc(100vw - 16px);
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            .hover-expand-pill {
+                transition: max-inline-size 0.14s ease-out;
+            }
+        }
+        .hover-expand-text {
+            user-select: text;
+            cursor: text;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-inline-size: 0;
+            color: #f8fafc;
+            font-family: inherit;
+        }
+        .hover-expand-text.is-row-link {
+            cursor: pointer;
+        }
+        .copy {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            flex: none;
+        }
+        .copy-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-inline-size: 24px;
+            min-block-size: 24px;
+            padding: 2px 6px;
+            border-radius: 5px;
+            background: #1e293b;
+            color: #7dd3fc;
+            border: 1px solid #475569;
+            font-size: 0.72rem;
+            font-weight: 700;
+            cursor: pointer;
+            line-height: 1;
+        }
+        .copy-button:hover,
+        .copy-button:focus-visible {
+            background: #38bdf8;
+            color: #020617;
+            border-color: #bae6fd;
+            outline: 2px solid #7dd3fc;
+            outline-offset: 1px;
+        }
+        .copy-button .copy-icon::before { content: "⧉"; }
+        .copy-button[data-copied] {
+            border-color: #10b981;
+            color: #34d399;
+            background: rgba(16, 185, 129, 0.18);
+        }
+        .copy-button[data-copied] .copy-icon::before { content: "✓"; }
+        .copy-button[data-failed] {
+            border-color: #f43f5e;
+            color: #fda4af;
+        }
+        .copy-tip {
+            position: absolute;
+            inset-block-end: calc(100% + 5px);
+            inset-inline-end: 0;
+            background: #020617;
+            color: #34d399;
+            border: 1px solid #10b981;
+            border-radius: 5px;
+            padding: 2px 6px;
+            font-size: 0.68rem;
+            font-weight: 700;
+            white-space: nowrap;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.14s ease;
+        }
+        .copy-button[data-copied] + .copy-tip,
+        .copy-button[data-failed] + .copy-tip {
+            opacity: 1;
+        }
+        .copy-button[data-failed] + .copy-tip {
+            color: #fda4af;
+            border-color: #f43f5e;
+        }
+
         @container (width < 420px) {
-            table, thead, tbody, tr, th, td { display: block; white-space: normal; }
-            thead { display: none; }
-            tr { margin-block-end: 1rem; border: 1px solid #334155; }
-            tbody th {
+            table.pareto-leaderboard-table,
+            table.pareto-leaderboard-table thead,
+            table.pareto-leaderboard-table tbody,
+            table.pareto-leaderboard-table tr,
+            table.pareto-leaderboard-table th,
+            table.pareto-leaderboard-table td {
+                display: block;
+                white-space: normal;
+                table-layout: auto;
+            }
+            table.pareto-leaderboard-table thead { display: none; }
+            table.pareto-leaderboard-table tr { margin-block-end: 1rem; border: 1px solid #334155; }
+            table.pareto-leaderboard-table tbody th {
                 position: sticky;
                 inset-block-start: 0;
                 z-index: 2;
                 background: #1e293b;
             }
-            td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 600; color: #94a3b8; }
-            td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 600; color: #94a3b8; }
-            td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 600; color: #94a3b8; }
-            td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 600; color: #94a3b8; }
+            table.pareto-leaderboard-table td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 600; color: #94a3b8; }
+            table.pareto-leaderboard-table td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 600; color: #94a3b8; }
+            table.pareto-leaderboard-table td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 600; color: #94a3b8; }
+            table.pareto-leaderboard-table td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 600; color: #94a3b8; }
         }
         .scenario-widgets-grid {
             display: grid;
@@ -1156,6 +1351,103 @@ HTML_TEMPLATE = """
         dialog#pipeline-studio-dialog::backdrop {
             background: rgba(2, 6, 23, 0.78);
             backdrop-filter: blur(4px);
+        }
+        /* Scientist Pipeline Dossier Bar & Complete Help Modal (modern-web-guidance: declarative-dialog-popover-control, light-dismiss-a-dialog, search-hidden-content) */
+        .pipeline-dossier-bar {
+            margin: 0 18px 10px 18px;
+            padding: 9px 14px;
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.95) 0%, rgba(7, 16, 34, 0.96) 100%);
+            border: 1px solid #1e293b;
+            border-left: 4px solid #38bdf8;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .dossier-summary-text {
+            font-size: 0.78rem;
+            color: #e2e8f0;
+            line-height: 1.45;
+            flex: 1 1 420px;
+        }
+        .dossier-actions-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .dossier-link-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-decoration: none;
+            background: rgba(56, 189, 248, 0.12);
+            border: 1px solid rgba(56, 189, 248, 0.42);
+            color: #7dd3fc;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .dossier-link-pill:hover {
+            background: rgba(56, 189, 248, 0.24);
+            color: #f8fafc;
+            border-color: #38bdf8;
+        }
+        dialog#pipeline-help-dialog {
+            width: min(980px, 95vw);
+            max-height: 90vh;
+            overflow-y: auto;
+            background: #0b1324;
+            color: #f8fafc;
+            border: 1px solid #38bdf8;
+            border-radius: 12px;
+            padding: 18px 20px;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+        }
+        dialog#pipeline-help-dialog::backdrop {
+            background: rgba(2, 6, 23, 0.80);
+            backdrop-filter: blur(4px);
+        }
+        .dossier-sec {
+            background: #060b16;
+            border: 1px solid #1e293b;
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin-bottom: 10px;
+        }
+        .dossier-sec summary {
+            cursor: pointer;
+            font-weight: 800;
+            font-size: 0.84rem;
+            color: #38bdf8;
+            user-select: none;
+        }
+        .dossier-sec summary:focus-visible {
+            outline: 2px solid #38bdf8;
+            outline-offset: 3px;
+        }
+        .dossier-mod-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 8px;
+            font-size: 0.76rem;
+        }
+        .dossier-mod-table th, .dossier-mod-table td {
+            border-bottom: 1px solid #1e293b;
+            padding: 6px 8px;
+            text-align: left;
+            vertical-align: top;
+            white-space: normal;
+        }
+        .dossier-mod-table th {
+            color: #94a3b8;
+            font-size: 0.71rem;
+            text-transform: uppercase;
         }
         .studio-tablist {
             display: flex;
@@ -1268,6 +1560,35 @@ HTML_TEMPLATE = """
         </div>
     </div>
 
+    <!-- Scientist Pipeline Description, Complete Help Modal Trigger, Linked `ideia.me` Blogs & Living `.ipynb` Notebook Strip -->
+    <section class="pipeline-dossier-bar" id="pipeline-dossier-bar" aria-label="Selected Pipeline Scientific Summary and Research Resources">
+        <div class="dossier-summary-text" id="dossier-inline-summary">
+            <b style="color:#38bdf8;">TeaFlon · PTFE / PFAS &rarr; Fluorapatite:</b> Adsorbs onto hydrophobic fluoropolymer/PFAS surfaces, cleaves recalcitrant C–F bonds, and permanently locks free fluoride [F⁻] into insoluble synthetic tooth-enamel mineral (Ca₅(PO₄)₃F).
+        </div>
+        <div class="dossier-actions-row" id="dossier-inline-links">
+            <button type="button" class="dossier-link-pill" style="background:rgba(16,185,129,0.18);border-color:#10b981;color:#6ee7b7;" commandfor="pipeline-help-dialog" command="show-modal">📘 Complete Pipeline Guide &amp; Help</button>
+            <a class="dossier-link-pill" id="dossier-nb-btn" style="background:rgba(245,158,11,0.16);border-color:#f59e0b;color:#fde047;" href="/api/pipeline_notebook/ptfe-to-bioceramic.ipynb" download>📓 Scientist Notebook (.ipynb)</a>
+            <a class="dossier-link-pill" href="https://ideia.me/teaflon-intro" target="_blank" rel="noopener">📖 TeaFlon Intro &nearr;</a>
+        </div>
+    </section>
+
+    <dialog id="pipeline-help-dialog" closedby="any" aria-labelledby="pipeline-help-title">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:12px;flex-wrap:wrap;">
+            <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <h2 id="pipeline-help-title" style="margin:0;font-size:1.05rem;color:#f8fafc;">📘 Pipeline Scientific Dossier &amp; Research Guide</h2>
+                    <span id="pipeline-help-status-pill" style="background:rgba(16,185,129,0.18);border:1px solid #10b981;color:#34d399;font-size:0.68rem;font-weight:800;padding:2px 8px;border-radius:999px;font-family:ui-monospace,monospace;">CURATED</span>
+                </div>
+                <div id="pipeline-help-slug" style="font-size:0.74rem;color:#94a3b8;font-family:ui-monospace,monospace;margin-top:3px;"></div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <a id="pipeline-help-nb-dl" class="dossier-link-pill" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde047;" href="/api/pipeline_notebook/ptfe-to-bioceramic.ipynb" download>📓 Download Runnable .ipynb</a>
+                <button type="button" commandfor="pipeline-help-dialog" command="close" style="background:#1e293b;border:1px solid #475569;color:#f8fafc;border-radius:6px;padding:5px 12px;font-weight:700;cursor:pointer;">✕ Close</button>
+            </div>
+        </div>
+        <div id="pipeline-help-body" style="font-size:0.8rem;line-height:1.55;color:#e2e8f0;"></div>
+    </dialog>
+
     <div class="dashboard-grid">
         <!-- Left Column: Pareto Swarm Heatmap + Accessible Top Candidates Table -->
         <div class="card">
@@ -1304,20 +1625,27 @@ HTML_TEMPLATE = """
             <div id="pareto-heatmap"></div>
 
             <div tabindex="0" role="region" aria-labelledby="pareto-table-caption" class="table-wrapper">
-                <table>
+                <table class="pareto-leaderboard-table">
+                    <colgroup>
+                        <col class="col-rank">
+                        <col class="col-pair">
+                        <col class="col-gravy">
+                        <col class="col-pareto">
+                        <col class="col-yield">
+                    </colgroup>
                     <caption id="pareto-table-caption">
                         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;">
-                            <span>Top Pareto-Optimal (M1 Anchor × M2 Scissor) Candidates — Click Row to Inspect</span>
+                            <span>Top Pareto (M1 × M2) Candidates — Click Row · Hover Name to Expand &amp; Copy</span>
                             <button type="button" class="info-btn" commandfor="info-leaderboard-table" command="toggle-popover" aria-label="How to read the Top Candidates Leaderboard">i</button>
                         </div>
                     </caption>
                     <thead>
                         <tr>
-                            <th scope="col">Rank</th>
+                            <th scope="col" aria-label="Rank">#</th>
                             <th scope="col">Anchor × Scissor</th>
-                            <th scope="col">Anchor GRAVY</th>
-                            <th scope="col">Pareto Score</th>
-                            <th scope="col">48h RK4 Yield</th>
+                            <th scope="col" aria-label="Anchor GRAVY">GRAVY</th>
+                            <th scope="col" aria-label="Pareto Score">Pareto</th>
+                            <th scope="col" aria-label="48h RK4 Yield">48h Yield</th>
                         </tr>
                     </thead>
                     <tbody id="leaderboard-body"></tbody>
@@ -1404,19 +1732,19 @@ HTML_TEMPLATE = """
             <div class="kpi-strip">
                 <div class="kpi-item">
                     <span class="k-label">Selected Chimera Pair</span>
-                    <span class="k-val" id="kpi-pair">—</span>
+                    <span class="k-val trunc-name" id="kpi-pair" data-hover-copy="1">—</span>
                 </div>
                 <div class="kpi-item">
                     <span class="k-label">48h Full 4-Module Sink Yield</span>
-                    <span class="k-val" id="kpi-sink-yield" style="color:#34d399;">—</span>
+                    <span class="k-val trunc-name" id="kpi-sink-yield" style="color:#34d399;">—</span>
                 </div>
                 <div class="kpi-item">
                     <span class="k-label">48h No-Sink (Ki Stalled)</span>
-                    <span class="k-val" id="kpi-nosink-yield" style="color:#facc15;">—</span>
+                    <span class="k-val trunc-name" id="kpi-nosink-yield" style="color:#facc15;">—</span>
                 </div>
                 <div class="kpi-item">
                     <span class="k-label">Consortium Ratio (w1:w2:w3)</span>
-                    <span class="k-val" id="kpi-stoich" style="color:#38bdf8;">—</span>
+                    <span class="k-val trunc-name" id="kpi-stoich" style="color:#38bdf8;">—</span>
                 </div>
             </div>
 
@@ -1798,6 +2126,17 @@ HTML_TEMPLATE = """
         <div class="formula-note">GRAVY = (1 / N) · Σ KyteDoolittle(AA<sub>i</sub>) &nbsp;|&nbsp; Flory Ratio = R<sub>g</sub> / (2.25 · N<sup>0.38</sup>)</div>
     </div>
 
+    <!-- Top-Layer Hover-Expand & Copy Pill for Truncated / Long Names -->
+    <div id="hover-expand-pill" popover="manual" class="hover-expand-pill" aria-label="Expanded full name">
+        <span id="hover-expand-text" class="hover-expand-text"></span>
+        <span class="copy">
+            <button type="button" class="copy-button" id="hover-expand-copy-btn" command="--copy" commandfor="hover-expand-text" aria-label="Copy full name">
+                <span class="copy-icon" aria-hidden="true"></span>
+            </button>
+            <span class="copy-tip" role="status"></span>
+        </span>
+    </div>
+
     <script type="module">
         if (!('commandForElement' in HTMLButtonElement.prototype)) {
             import('https://esm.run/invokers-polyfill');
@@ -1816,18 +2155,21 @@ HTML_TEMPLATE = """
     <script>
         // Fallback for browsers without <dialog closedby="any"> support per modern-web-guidance `light-dismiss-a-dialog`
         const fsDialog = document.getElementById('fusion-fs-dialog');
+        const helpDialog = document.getElementById('pipeline-help-dialog');
         if (!('closedBy' in HTMLDialogElement.prototype)) {
-            fsDialog.addEventListener('click', (event) => {
-                if (event.target !== fsDialog) return;
-                const rect = fsDialog.getBoundingClientRect();
-                const isDialogContent = (
-                    rect.top <= event.clientY &&
-                    event.clientY <= rect.top + rect.height &&
-                    rect.left <= event.clientX &&
-                    event.clientX <= rect.left + rect.width
-                );
-                if (isDialogContent) return;
-                fsDialog.close();
+            [fsDialog, helpDialog].filter(Boolean).forEach(dlg => {
+                dlg.addEventListener('click', (event) => {
+                    if (event.target !== dlg) return;
+                    const rect = dlg.getBoundingClientRect();
+                    const isDialogContent = (
+                        rect.top <= event.clientY &&
+                        event.clientY <= rect.top + rect.height &&
+                        rect.left <= event.clientX &&
+                        event.clientX <= rect.left + rect.width
+                    );
+                    if (isDialogContent) return;
+                    dlg.close();
+                });
             });
         }
 
@@ -1841,6 +2183,228 @@ HTML_TEMPLATE = """
         var activeScissor = null;
         var currentPhaseIdx = 0;
         var isSpinning3D = false;
+
+        // Truncation Observer + Hover-Expand & Copy Controller (modern-web-guidance: single-line-overflow, copy-button)
+        const truncResizeObserver = new ResizeObserver((entries) => {
+            for (const { target } of entries) {
+                target.classList.toggle('truncated', target.scrollWidth > target.clientWidth + 1);
+            }
+        });
+
+        function observeTruncatedNames(root = document) {
+            const items = root.querySelectorAll('.trunc-name, .trunc-inline');
+            for (const el of items) {
+                truncResizeObserver.observe(el);
+                el.classList.toggle('truncated', el.scrollWidth > el.clientWidth + 1);
+            }
+        }
+
+        (function initHoverExpandAndCopy() {
+            const pill = document.getElementById('hover-expand-pill');
+            const textEl = document.getElementById('hover-expand-text');
+            const copyBtn = document.getElementById('hover-expand-copy-btn');
+            const copyTimers = new WeakMap();
+            let lastCopyMessage = '';
+            let activeTrigger = null;
+            let openTimer = null;
+            let closeTimer = null;
+
+            function legacyCopy(text) {
+                const previousFocus = document.activeElement;
+                const field = Object.assign(document.createElement('textarea'), { value: text });
+                field.setAttribute('readonly', '');
+                field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+                document.body.append(field);
+                field.select();
+                try {
+                    return document.execCommand('copy');
+                } finally {
+                    field.remove();
+                    if (previousFocus && previousFocus.focus) {
+                        previousFocus.focus({ preventScroll: true });
+                    }
+                }
+            }
+
+            function reportCopy(button, ok) {
+                const tip = button.nextElementSibling;
+                clearTimeout(copyTimers.get(button));
+                button.removeAttribute('data-copied');
+                button.removeAttribute('data-failed');
+                let message = ok ? 'Copied' : 'Copy failed';
+                if (message === lastCopyMessage) message += '\u00A0';
+                lastCopyMessage = message;
+                if (tip) tip.textContent = '';
+                void button.offsetWidth;
+                button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+                if (tip) requestAnimationFrame(() => { tip.textContent = message; });
+                copyTimers.set(button, setTimeout(() => {
+                    button.removeAttribute('data-copied');
+                    button.removeAttribute('data-failed');
+                    if (tip) tip.textContent = '';
+                }, 1800));
+            }
+
+            async function performCopy(button, target) {
+                if (!target) return;
+                const text = target.matches('input, textarea')
+                    ? target.value.trim()
+                    : (target.dataset.copyValue || target.innerText || target.textContent || '').trim();
+                if (!text) return;
+                try {
+                    await navigator.clipboard.writeText(text);
+                    reportCopy(button, true);
+                } catch {
+                    if (legacyCopy(text)) {
+                        reportCopy(button, true);
+                    } else {
+                        reportCopy(button, false);
+                    }
+                }
+            }
+
+            if ('CommandEvent' in window) {
+                document.addEventListener('command', (event) => {
+                    if (event.command && event.command.startsWith('--copy')) {
+                        performCopy(event.source, event.target);
+                    }
+                }, true);
+            } else {
+                document.addEventListener('click', (event) => {
+                    if (event.defaultPrevented) return;
+                    const button = event.target.closest('button[command^="--copy"]');
+                    if (!button) return;
+                    const target = document.getElementById(button.getAttribute('commandfor'));
+                    if (target) performCopy(button, target);
+                });
+            }
+
+            function hidePill() {
+                if (!pill) return;
+                pill.classList.remove('is-expanded');
+                if (pill.matches(':popover-open')) {
+                    try { pill.hidePopover(); } catch {}
+                }
+                activeTrigger = null;
+            }
+
+            function scheduleHide(delayMs = 150) {
+                clearTimeout(openTimer);
+                clearTimeout(closeTimer);
+                closeTimer = setTimeout(() => {
+                    if (copyBtn && (copyBtn.hasAttribute('data-copied') || copyBtn.hasAttribute('data-failed'))) {
+                        scheduleHide(400);
+                        return;
+                    }
+                    hidePill();
+                }, delayMs);
+            }
+
+            function showPillFor(trigger) {
+                if (!pill || !textEl || !trigger) return;
+                const isTruncated = trigger.scrollWidth > trigger.clientWidth + 1;
+                const alwaysCopy = trigger.dataset.hoverCopy === '1';
+                if (!isTruncated && !alwaysCopy) return;
+                const fullText = (trigger.dataset.copyValue || trigger.textContent || '').replace(/\s+/g, ' ').trim();
+                if (!fullText || fullText === '—') return;
+
+                clearTimeout(closeTimer);
+                activeTrigger = trigger;
+                textEl.textContent = fullText;
+                textEl.dataset.copyValue = fullText;
+                textEl.dataset.selectAnchor = trigger.dataset.selectAnchor || '';
+                textEl.dataset.selectScissor = trigger.dataset.selectScissor || '';
+                textEl.classList.toggle('is-row-link', Boolean(trigger.dataset.selectAnchor && trigger.dataset.selectScissor));
+                if (copyBtn) {
+                    copyBtn.setAttribute('aria-label', `Copy full name: ${fullText.slice(0, 80)}`);
+                }
+
+                const rect = trigger.getBoundingClientRect();
+                const startW = Math.max(96, Math.round(rect.width));
+                pill.style.setProperty('--pill-min-w', `${startW}px`);
+                pill.classList.remove('is-expanded');
+
+                if (!pill.matches(':popover-open')) {
+                    try { pill.showPopover(); } catch { pill.style.display = 'inline-flex'; }
+                }
+
+                // Measure full expanded inline width immediately so right-side ledger pills clamp cleanly inside viewport
+                const pad = 8;
+                const targetWidth = Math.min(window.innerWidth - pad * 2, textEl.scrollWidth + 52);
+                const clampedLeft = Math.max(pad, Math.min(rect.left - 6, window.innerWidth - targetWidth - pad));
+                const clampedTop = Math.max(pad, Math.min(rect.top - 4, window.innerHeight - 36 - pad));
+                pill.style.left = `${Math.round(clampedLeft)}px`;
+                pill.style.top = `${Math.round(clampedTop)}px`;
+                requestAnimationFrame(() => {
+                    pill.classList.add('is-expanded');
+                });
+            }
+
+            document.addEventListener('pointerover', (event) => {
+                if (pill && pill.contains(event.target)) {
+                    clearTimeout(closeTimer);
+                    return;
+                }
+                const cand = event.target.closest('.trunc-name, .trunc-inline');
+                if (!cand) return;
+                clearTimeout(closeTimer);
+                if (cand === activeTrigger && pill && pill.matches(':popover-open')) return;
+                clearTimeout(openTimer);
+                openTimer = setTimeout(() => showPillFor(cand), 55);
+            });
+
+            document.addEventListener('pointerout', (event) => {
+                const fromPill = pill && pill.contains(event.target);
+                const fromTrig = activeTrigger && activeTrigger.contains(event.target);
+                if (!fromPill && !fromTrig) return;
+                const rel = event.relatedTarget;
+                if (rel && ((pill && pill.contains(rel)) || (activeTrigger && activeTrigger.contains(rel)))) {
+                    return;
+                }
+                scheduleHide(150);
+            });
+
+            document.addEventListener('focusin', (event) => {
+                if (pill && pill.contains(event.target)) {
+                    clearTimeout(closeTimer);
+                    return;
+                }
+                const rowOrTrunc = event.target.matches('.trunc-name, .trunc-inline')
+                    ? event.target
+                    : (event.target.matches('#leaderboard-body tr') ? event.target.querySelector('.trunc-name') : null);
+                if (rowOrTrunc) {
+                    showPillFor(rowOrTrunc);
+                }
+            });
+
+            document.addEventListener('focusout', (event) => {
+                const rel = event.relatedTarget;
+                if (rel && ((pill && pill.contains(rel)) || (activeTrigger && activeTrigger.contains(rel)))) {
+                    return;
+                }
+                if (activeTrigger) scheduleHide(150);
+            });
+
+            if (textEl) {
+                textEl.addEventListener('click', () => {
+                    const sel = window.getSelection ? String(window.getSelection()) : '';
+                    if (sel && sel.trim().length > 0) return;
+                    if (textEl.dataset.selectAnchor && textEl.dataset.selectScissor) {
+                        selectPair(textEl.dataset.selectAnchor, textEl.dataset.selectScissor);
+                    }
+                });
+            }
+
+            document.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape' && pill && pill.matches(':popover-open')) {
+                    hidePill();
+                }
+            });
+
+            window.addEventListener('scroll', () => {
+                if (pill && pill.matches(':popover-open')) hidePill();
+            }, { capture: true, passive: true });
+        })();
 
         const SLIDER_SPECS = {
             kcat1: {
@@ -2195,6 +2759,123 @@ HTML_TEMPLATE = """
                 });
         }
 
+        function escHtmlDossier(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function renderPipelineDossier(doc) {
+            if (!doc) return;
+            const pid = doc.pipeline_id || document.getElementById('pipeline-select').value;
+            const nbUrl = `/api/pipeline_notebook/${encodeURIComponent(pid)}.ipynb`;
+            const blogs = Array.isArray(doc.linked_blogs) ? doc.linked_blogs : [];
+            const notebooks = Array.isArray(doc.linked_notebooks) ? doc.linked_notebooks : [];
+            const mods = Array.isArray(doc.modules_guide) ? doc.modules_guide : [];
+
+            const sumEl = document.getElementById('dossier-inline-summary');
+            if (sumEl) {
+                sumEl.innerHTML = `<b style="color:#38bdf8;">${escHtmlDossier(doc.display_title || pid)}:</b> ${escHtmlDossier(doc.short_description || '')}`;
+            }
+
+            const linksEl = document.getElementById('dossier-inline-links');
+            if (linksEl) {
+                const topBlogsHtml = blogs.slice(0, 2).map(b => {
+                    const shortT = String(b.title || b.slug).split(':')[0].trim();
+                    return `<a class="dossier-link-pill" href="${escHtmlDossier(b.url)}" target="_blank" rel="noopener" title="${escHtmlDossier(b.title)} — ${escHtmlDossier(b.relevance || '')}">📖 ${escHtmlDossier(shortT)} &nearr;</a>`;
+                }).join('');
+                const moreCount = blogs.length > 2 ? `<button type="button" class="dossier-link-pill" style="border-color:#c084fc;color:#e9d5ff;background:rgba(192,132,252,0.14);" commandfor="pipeline-help-dialog" command="show-modal">+${blogs.length - 2} more in Guide</button>` : '';
+                linksEl.innerHTML =
+                    `<button type="button" class="dossier-link-pill" style="background:rgba(16,185,129,0.18);border-color:#10b981;color:#6ee7b7;" commandfor="pipeline-help-dialog" command="show-modal">📘 Complete Pipeline Guide &amp; Help</button>` +
+                    `<a class="dossier-link-pill" style="background:rgba(245,158,11,0.16);border-color:#f59e0b;color:#fde047;" href="${nbUrl}" download title="Download runnable Jupyter Notebook (.ipynb) connected to PostgreSQL + pg_bio">📓 Scientist Notebook (.ipynb)</a>` +
+                    topBlogsHtml +
+                    moreCount;
+            }
+
+            const titleEl = document.getElementById('pipeline-help-title');
+            if (titleEl) titleEl.textContent = `📘 ${doc.display_title || pid}`;
+            const slugEl = document.getElementById('pipeline-help-slug');
+            if (slugEl) slugEl.textContent = `Pipeline ID: ${pid} · Kind: ${doc.pipeline_kind || 'compiled_4x4'} · Backfill Source: ${doc.backfill_status || 'curated'}`;
+            const stEl = document.getElementById('pipeline-help-status-pill');
+            if (stEl) stEl.textContent = String(doc.backfill_status || 'curated').toUpperCase();
+            const dlEl = document.getElementById('pipeline-help-nb-dl');
+            if (dlEl) dlEl.href = nbUrl;
+
+            const modRowsHtml = mods.map(m => `
+                <tr>
+                    <td style="font-weight:800;color:#34d399;white-space:nowrap;">${escHtmlDossier(m.slot)}</td>
+                    <td style="font-weight:700;color:#f8fafc;">${escHtmlDossier(m.role)}</td>
+                    <td><code style="color:#fde047;font-size:0.71rem;">${escHtmlDossier(m.gate)}</code></td>
+                    <td style="color:#cbd5e1;">${escHtmlDossier(m.explanation)}</td>
+                </tr>
+            `).join('');
+
+            const blogsListHtml = blogs.map(b => `
+                <div style="padding:7px 10px;background:#0b1324;border:1px solid #1e293b;border-radius:6px;margin-bottom:6px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <a href="${escHtmlDossier(b.url)}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:800;text-decoration:none;font-size:0.79rem;">📖 ${escHtmlDossier(b.title)} &nearr;</a>
+                        <span style="font-size:0.69rem;color:#94a3b8;font-family:ui-monospace,monospace;">${escHtmlDossier(b.date || '')}</span>
+                    </div>
+                    <div style="font-size:0.74rem;color:#cbd5e1;margin-top:3px;">${escHtmlDossier(b.relevance || '')}</div>
+                </div>
+            `).join('');
+
+            const nbListHtml = notebooks.map(nb => {
+                const actionHtml = nb.url
+                    ? `<a href="${escHtmlDossier(nb.url)}" download class="dossier-link-pill" style="background:rgba(245,158,11,0.16);border-color:#f59e0b;color:#fde047;">⬇ Download .ipynb</a>`
+                    : `<code style="font-size:0.71rem;color:#a5f3fc;">${escHtmlDossier(nb.path || '')}</code>`;
+                return `
+                    <div style="padding:7px 10px;background:#0b1324;border:1px solid #1e293b;border-radius:6px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <div style="flex:1 1 380px;">
+                            <b style="color:#fde047;">📓 ${escHtmlDossier(nb.title)}</b>
+                            <span style="font-size:0.69rem;color:#94a3b8;font-family:ui-monospace,monospace;margin-left:6px;">[${escHtmlDossier(nb.repo || 'bio-pipelines')}]</span>
+                            <div style="font-size:0.73rem;color:#cbd5e1;margin-top:2px;">${escHtmlDossier(nb.description || '')}</div>
+                        </div>
+                        <div>${actionHtml}</div>
+                    </div>
+                `;
+            }).join('');
+
+            const bodyEl = document.getElementById('pipeline-help-body');
+            if (bodyEl) {
+                bodyEl.innerHTML = `
+                    <details class="dossier-sec" open>
+                        <summary>🎯 1. Executive Summary &amp; Why This Pipeline Matters</summary>
+                        <div style="margin-top:7px;color:#f1f5f9;"><b>Summary:</b> ${escHtmlDossier(doc.short_description || '')}</div>
+                        <div style="margin-top:6px;color:#cbd5e1;"><b>Scientific &amp; Industrial Motivation:</b> ${escHtmlDossier(doc.why_it_matters || '')}</div>
+                    </details>
+                    <details class="dossier-sec" open>
+                        <summary>⚗️ 2. Biochemical Cascade &amp; Reactor Envelope</summary>
+                        <div style="margin-top:7px;color:#cbd5e1;">${escHtmlDossier(doc.biochemical_mechanism || '')}</div>
+                    </details>
+                    <details class="dossier-sec" open>
+                        <summary>🧬 3. Module-by-Module Architecture &amp; Validation Gates (${mods.length} Slots)</summary>
+                        ${mods.length ? `
+                            <table class="dossier-mod-table">
+                                <thead><tr><th>Slot</th><th>Protein / Functional Role</th><th>Biophysical / SQL Gate</th><th>Scientific Rationale</th></tr></thead>
+                                <tbody>${modRowsHtml}</tbody>
+                            </table>
+                        ` : '<div style="margin-top:6px;color:#94a3b8;">Module breakdown synced from PostgreSQL atlas.</div>'}
+                    </details>
+                    <details class="dossier-sec" open>
+                        <summary>🧪 4. Wet-Lab &amp; Analytical Scientist Protocol Notes</summary>
+                        <div style="margin-top:7px;color:#e2e8f0;">${escHtmlDossier(doc.scientist_bench_notes || '')}</div>
+                    </details>
+                    <details class="dossier-sec" open>
+                        <summary>📚 5. Linked ideia.me Research Articles (${blogs.length})</summary>
+                        <div style="margin-top:8px;">${blogsListHtml || '<div style="color:#94a3b8;">No linked articles yet.</div>'}</div>
+                    </details>
+                    <details class="dossier-sec" open>
+                        <summary>📓 6. Living Scientist Notebooks (.ipynb) &amp; Reproducible pg_bio SQL</summary>
+                        <div style="margin-top:8px;">${nbListHtml}</div>
+                        <pre style="background:#020617;border:1px solid #334155;color:#a5f3fc;padding:9px;border-radius:6px;overflow-x:auto;font-size:0.73rem;margin:8px 0 0 0;">${escHtmlDossier(doc.reproducible_sql || '')}</pre>
+                    </details>
+                `;
+            }
+        }
+
         function loadPipelineSwarm(silentRefresh) {
             let pid = document.getElementById('pipeline-select').value;
             const u = new URL(window.location);
@@ -2237,6 +2918,9 @@ HTML_TEMPLATE = """
                     renderLeaderboard(data.top_pairs);
                     syncPipelineActiveSwitch(data);
                     renderScenarioDashboard(data);
+                    if (data.dossier) {
+                        renderPipelineDossier(data.dossier);
+                    }
 
                     if (!silentRefresh) {
                         let p = data.preset;
@@ -2369,7 +3053,7 @@ HTML_TEMPLATE = """
                                scoutNote;
                     }
                 },
-                grid: { top: '5%', bottom: '20%', left: '18%', right: '12%' },
+                grid: { top: 14, bottom: 72, left: 108, right: 54 },
                 xAxis: {
                     type: 'category',
                     data: xLabels,
@@ -2509,17 +3193,28 @@ HTML_TEMPLATE = """
             topPairs.forEach((row, idx) => {
                 let tr = document.createElement('tr');
                 tr.dataset.pair = `${row.anchor_id}_${row.scissor_id}`;
+                tr.tabIndex = 0;
                 tr.onclick = () => selectPair(row.anchor_id, row.scissor_id);
+                tr.onkeydown = (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        selectPair(row.anchor_id, row.scissor_id);
+                    }
+                };
                 let gInfo = evaluateGravyRange(row.anchor_gravy);
+                const fullLabel = `${row.anchor_id} × ${row.scissor_id} (${row.scissor_org})`;
                 tr.innerHTML = `
                     <th scope="row">#${idx + 1}</th>
-                    <td><b>${row.anchor_id}</b> × <b>${row.scissor_id}</b> <span style="color:#94a3b8;font-size:0.73rem;">(${row.scissor_org})</span></td>
-                    <td><span class="param-val-pill ${gInfo.cls}" style="font-size:0.69rem;padding:1px 6px;">${gInfo.signStr} · ${gInfo.tag}</span></td>
-                    <td style="color:#38bdf8;font-weight:700;">${row.pareto_score.toFixed(4)}</td>
-                    <td style="color:#34d399;font-weight:700;">${row.yield_pct.toFixed(1)}% (${row.yield_um} µM)</td>
+                    <td>
+                        <div class="trunc-name" data-hover-copy="1" data-copy-value="${escHtml(fullLabel)}" data-select-anchor="${escHtml(row.anchor_id)}" data-select-scissor="${escHtml(row.scissor_id)}"><b>${escHtml(row.anchor_id)}</b> × <b>${escHtml(row.scissor_id)}</b> <span class="org-sub">(${escHtml(row.scissor_org)})</span></div>
+                    </td>
+                    <td><span class="param-val-pill ${gInfo.cls}" style="font-size:0.66rem;padding:1px 5px;">${gInfo.signStr} · ${gInfo.tag}</span></td>
+                    <td style="color:#38bdf8;font-weight:700;font-family:ui-monospace,monospace;">${row.pareto_score.toFixed(4)}</td>
+                    <td style="color:#34d399;font-weight:700;font-size:0.74rem;">${row.yield_pct.toFixed(1)}% (${row.yield_um} µM)</td>
                 `;
                 tbody.appendChild(tr);
             });
+            observeTruncatedNames(tbody);
         }
 
         function computeEffectiveKiJS(baseKi, scissorEntropy, scissorPi, reactorPh, anchorGravy, isHub) {
@@ -2538,7 +3233,10 @@ HTML_TEMPLATE = """
                 tr.classList.toggle('selected-row', tr.dataset.pair === `${anchorId}_${scissorId}`);
             });
 
-            document.getElementById('kpi-pair').textContent = `${anchorId} × ${scissorId}`;
+            const kpiPairEl = document.getElementById('kpi-pair');
+            kpiPairEl.textContent = `${anchorId} × ${scissorId}`;
+            kpiPairEl.dataset.copyValue = `${anchorId} × ${scissorId} (${activeAnchor.org} × ${activeScissor.org})`;
+            observeTruncatedNames(kpiPairEl.parentElement || document);
             if (currentSwarmData) renderScenarioDashboard(currentSwarmData);
 
             let p = currentSwarmData.preset;
@@ -2608,12 +3306,14 @@ HTML_TEMPLATE = """
                             pageTextStyle: { color: '#cbd5e1' },
                             textStyle: { color: '#cbd5e1', fontSize: 10.5 }
                         },
-                        grid: { top: '20%', bottom: '12%', left: '8%', right: '5%' },
+                        grid: { top: 44, bottom: 28, left: 48, right: 48 },
                         xAxis: {
                             type: 'category',
                             data: res.time_hr,
                             name: 'Hours',
                             nameLocation: 'end',
+                            nameGap: 8,
+                            nameTextStyle: { color: '#94a3b8', fontSize: 11 },
                             axisLabel: { color: '#94a3b8' }
                         },
                         yAxis: {
@@ -3112,42 +3812,49 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                 }
 
                 // 4. Outer-Perimeter Non-Overlapping Callout Tags with Leader Lines
+                const isInlineCompact = (viewer === molViewer);
+                const lblFont = isInlineCompact ? 9.5 : 11;
+                const lblPad = isInlineCompact ? 3 : 4;
                 if (showDetailedLabels) {
                     // Top-Right Callout: Yellow Structure (Chain B) Moving / Recoiling
-                    let bLblPos = { x: dyn.bodyCurrent.x - 12.0, y: dyn.bodyCurrent.y + 14.5, z: dyn.bodyCurrent.z };
+                    let bLblPos = { x: dyn.bodyCurrent.x - (isInlineCompact ? 8.0 : 12.0), y: dyn.bodyCurrent.y + (isInlineCompact ? 11.5 : 14.5), z: dyn.bodyCurrent.z };
                     viewer.addCylinder({ start: dyn.bodyCurrent, end: bLblPos, radius: 0.18, color: '#fde047', dashed: true });
-                    let bStateTxt = effectiveProg < 0.28
-                        ? `🟡 STATE 1: Yellow Moves In & Fits`
-                        : (effectiveProg < 0.52
-                            ? `🟡 STATE 2: Fitted in Scissor Jaws`
-                            : `🟡 STATE 3–4: Yellow Recoils (28 Å)`);
+                    let bStateTxt = isInlineCompact
+                        ? (effectiveProg < 0.28 ? `🟡 M1 Moves In` : (effectiveProg < 0.52 ? `🟡 Fitted in Jaws` : `🟡 M1 Recoils (28 Å)`))
+                        : (effectiveProg < 0.28
+                            ? `🟡 STATE 1: Yellow Moves In & Fits`
+                            : (effectiveProg < 0.52
+                                ? `🟡 STATE 2: Fitted in Scissor Jaws`
+                                : `🟡 STATE 3–4: Yellow Recoils (28 Å)`));
                     viewer.addLabel(bStateTxt, {
                         position: bLblPos,
-                        backgroundColor: '#fde047', fontColor: '#020617', fontSize: 11, borderRadius: 6, padding: 4
+                        backgroundColor: '#fde047', fontColor: '#020617', fontSize: lblFont, borderRadius: 6, padding: lblPad
                     });
 
                     // Top-Left Callout: The Cleavable 3D Segment (Chain C) That Breaks Off & Follows W1..W5
-                    let cLblPos = { x: dyn.tipCurrent.x - 14.0, y: dyn.tipCurrent.y + 15.0, z: dyn.tipCurrent.z };
+                    let cLblPos = { x: dyn.tipCurrent.x - (isInlineCompact ? 10.0 : 14.0), y: dyn.tipCurrent.y + (isInlineCompact ? 12.0 : 15.0), z: dyn.tipCurrent.z };
                     let cColor = effectiveProg > 0.88 ? '#4ade80' : (dyn.isCut ? '#fb7185' : '#fb923c');
                     viewer.addCylinder({ start: dyn.tipCurrent, end: cLblPos, radius: 0.20, color: cColor, dashed: true });
-                    let cStateTxt = !dyn.isCut
-                        ? `🟠 CLEAVABLE 3D TIP [S] (Fits in Triad)`
-                        : (effectiveProg < 0.76
-                            ? `✂️ BROKEN-OFF 3D PIECE [I] (Cut from Yellow!)`
-                            : (effectiveProg <= 0.90
-                                ? `🚀 SLIDING ALONG Cα PATH (W1→W5)`
-                                : `✅ CAPTURED IN PHASE 4 SINK [P]`));
+                    let cStateTxt = isInlineCompact
+                        ? (!dyn.isCut ? `🟠 Cleavable Tip [S]` : (effectiveProg < 0.76 ? `✂️ Cut Piece [I]` : (effectiveProg <= 0.90 ? `🚀 Cα Path (W1→W5)` : `✅ Sink [P]`)))
+                        : (!dyn.isCut
+                            ? `🟠 CLEAVABLE 3D TIP [S] (Fits in Triad)`
+                            : (effectiveProg < 0.76
+                                ? `✂️ BROKEN-OFF 3D PIECE [I] (Cut from Yellow!)`
+                                : (effectiveProg <= 0.90
+                                    ? `🚀 SLIDING ALONG Cα PATH (W1→W5)`
+                                    : `✅ CAPTURED IN PHASE 4 SINK [P]`)));
                     viewer.addLabel(cStateTxt, {
                         position: cLblPos,
-                        backgroundColor: cColor, fontColor: '#020617', fontSize: 11, borderRadius: 6, padding: 4
+                        backgroundColor: cColor, fontColor: '#020617', fontSize: lblFont, borderRadius: 6, padding: lblPad
                     });
 
                     // Bottom-Right Callout: Computed C-Alpha Trajectory Waypoints (W1 -> W5 Sink)
-                    let sinkLblPos = { x: dyn.sinkTarget.x + 18.0, y: dyn.sinkTarget.y - 14.0, z: dyn.sinkTarget.z };
+                    let sinkLblPos = { x: dyn.sinkTarget.x + (isInlineCompact ? 10.0 : 18.0), y: dyn.sinkTarget.y - (isInlineCompact ? 11.5 : 14.0), z: dyn.sinkTarget.z };
                     viewer.addCylinder({ start: dyn.sinkTarget, end: sinkLblPos, radius: 0.18, color: '#34d399', dashed: true });
-                    viewer.addLabel(`🟣➔🟢 COMPUTED Cα PATH (W1→W5 Sink)`, {
+                    viewer.addLabel(isInlineCompact ? `🟣➔🟢 Cα Path → Sink` : `🟣➔🟢 COMPUTED Cα PATH (W1→W5 Sink)`, {
                         position: sinkLblPos,
-                        backgroundColor: '#065f46', fontColor: '#a7f3d0', fontSize: 11, borderRadius: 6, padding: 4
+                        backgroundColor: '#065f46', fontColor: '#a7f3d0', fontSize: lblFont, borderRadius: 6, padding: lblPad
                     });
                 }
             }
@@ -3157,6 +3864,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
             // - After cut (0.52..0.88): Bright Coral-Red (#ff4d6d) broken-off 3D piece sliding along W1..W5!
             // - At Sink (> 0.88): Bright Emerald Green (#4ade80) mineralized product!
             const cutPieceColor = effectiveProg > 0.88 ? '#4ade80' : (dyn.isCut ? '#ff4d6d' : '#fb923c');
+            const defaultZoom = (viewer === molViewer) ? 1.14 : 1.42;
 
             if (phaseIdx === 0) {
                 viewer.setStyle({ chain: 'A' }, { cartoon: { color: '#67e8f9', opacity: 0.88, thickness: 0.42 } });
@@ -3168,7 +3876,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                 renderComputedTrajectoryAndStates(true);
                 if (!preserveCamera) {
                     viewer.zoomTo();
-                    viewer.zoom(1.48);
+                    viewer.zoom(defaultZoom);
                 }
             } else if (phaseIdx === 1) {
                 // Phase 1: Highlight Module 1 Anchor (Chain B + Cleavable Tip Chain C); keep Chain A bright and clearly visible!
@@ -3194,7 +3902,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                 });
                 if (!preserveCamera) {
                     viewer.zoomTo();
-                    viewer.zoom(1.48);
+                    viewer.zoom(defaultZoom);
                 }
             } else if (phaseIdx === 2) {
                 // Phase 2: Keep BOTH Chain A (Bright Cyan) and Chain B (Bright Yellow) 100% visible so motion across the 28.0 A bridge is easy to reference!
@@ -3229,7 +3937,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                 });
                 if (!preserveCamera) {
                     viewer.zoomTo();
-                    viewer.zoom(1.48);
+                    viewer.zoom(defaultZoom);
                 }
             } else if (phaseIdx === 3) {
                 // Phase 3: Both Chain A (Cyan Scissor) and Chain B (Yellow Carrier) are bright & visible;
@@ -3288,7 +3996,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
 
                 if (!preserveCamera) {
                     viewer.zoomTo();
-                    viewer.zoom(1.48);
+                    viewer.zoom(defaultZoom);
                 }
             } else if (phaseIdx === 4) {
                 // Phase 4: Highlight Module 3 Equilibrium Sink (W5) receiving the Broken-Off 3D Piece (Chain C) along the W1->W5 trajectory
@@ -3317,7 +4025,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                 });
                 if (!preserveCamera) {
                     viewer.zoomTo();
-                    viewer.zoom(1.48);
+                    viewer.zoom(defaultZoom);
                 }
             }
             if (camState) {
@@ -3460,22 +4168,23 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                                     return `<span title="${(sl.metric || '').replace(/"/g, '&quot;')}" style="${gCol}font-size:0.66rem;font-weight:700;padding:1px 6px;border-radius:999px;font-family:monospace;">${sl.locked ? '🟢' : '⏳'} P${sl.phase} ${sl.role.split('_')[0]}${sl.uid ? ' (' + sl.uid + ')' : ''}</span>`;
                                 }).join('') +
                             `</div>` +
-                            `<div style="font-size:0.67rem;color:#cbd5e1;line-height:1.35;"><b>Organism Rule:</b> ${pv.target_organism_rule}</div>` +
+                            `<div class="trunc-name" data-hover-copy="1" data-copy-value="${escHtml('Organism Rule: ' + pv.target_organism_rule)}" style="font-size:0.67rem;color:#cbd5e1;line-height:1.35;"><b>Organism Rule:</b> ${escHtml(pv.target_organism_rule)}</div>` +
                             (pv.eu_enrichment ? (
-                                `<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(168,85,247,0.28);display:flex;gap:5px;flex-wrap:wrap;font-size:0.65rem;">` +
-                                    `<span style="background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.4);color:#7dd3fc;padding:1px 6px;border-radius:999px;font-family:monospace;" title="SIB Rhea Reaction &amp; ChEBI Substrate Atlas">🧪 ${pv.eu_enrichment.rhea_id} · ${pv.eu_enrichment.chebi_id} (EC ${pv.eu_enrichment.ec_number})</span>` +
-                                    `<span style="background:rgba(244,63,94,0.16);border:1px solid rgba(244,63,94,0.4);color:#fda4af;padding:1px 6px;border-radius:999px;font-family:monospace;" title="EMBL-EBI M-CSA 3D Catalytic Triad &amp; CATH Superfamily">🎯 M-CSA #${pv.eu_enrichment.mcsa_id}: ${pv.eu_enrichment.mcsa_triad_signature}</span>` +
-                                    `<span style="background:rgba(250,204,21,0.16);border:1px solid rgba(250,204,21,0.4);color:#fde047;padding:1px 6px;border-radius:999px;font-family:monospace;" title="Active-Site Metal / Oxyanion Cofactor Geometry">⚡ ${pv.eu_enrichment.mcsa_metal_cofactor}</span>` +
+                                `<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(168,85,247,0.28);display:flex;gap:5px;flex-wrap:wrap;font-size:0.65rem;min-width:0;">` +
+                                    `<span class="trunc-inline" style="max-inline-size:100%;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.4);color:#7dd3fc;padding:1px 6px;border-radius:999px;font-family:monospace;">🧪 ${escHtml(pv.eu_enrichment.rhea_id)} · ${escHtml(pv.eu_enrichment.chebi_id)} (EC ${escHtml(pv.eu_enrichment.ec_number)})</span>` +
+                                    `<span class="trunc-inline" data-hover-copy="1" data-copy-value="${escHtml('M-CSA #' + pv.eu_enrichment.mcsa_id + ': ' + pv.eu_enrichment.mcsa_triad_signature)}" style="max-inline-size:100%;background:rgba(244,63,94,0.16);border:1px solid rgba(244,63,94,0.4);color:#fda4af;padding:1px 6px;border-radius:999px;font-family:monospace;">🎯 M-CSA #${escHtml(pv.eu_enrichment.mcsa_id)}: ${escHtml(pv.eu_enrichment.mcsa_triad_signature)}</span>` +
+                                    `<span class="trunc-inline" style="max-inline-size:100%;background:rgba(250,204,21,0.16);border:1px solid rgba(250,204,21,0.4);color:#fde047;padding:1px 6px;border-radius:999px;font-family:monospace;">⚡ ${escHtml(pv.eu_enrichment.mcsa_metal_cofactor)}</span>` +
                                 `</div>`
                             ) : '') +
                         `</div>`
                     ) : '';
 
-                    document.getElementById('pair-details').innerHTML =
+                    const pairDetailsEl = document.getElementById('pair-details');
+                    pairDetailsEl.innerHTML =
                         pvStripHtml +
                         `<div style="margin-bottom:5px;">` +
                             `<button type="button" class="param-label-btn ${gInfo.cls}" interestfor="tip-ledger-gravy" style="anchor-name: --anc-ledger-gravy;">M1 Surface Anchor &amp; GRAVY:</button> ` +
-                            `<b style="color:#f59e0b">${anchorId}</b> <span style="color:#94a3b8;">(${activeAnchor.org})</span> ` +
+                            `<span class="trunc-inline" data-hover-copy="1" data-copy-value="${escHtml(anchorId + ' (' + activeAnchor.org + ')')}"><b style="color:#f59e0b">${escHtml(anchorId)}</b> <span style="color:#94a3b8;">(${escHtml(activeAnchor.org)})</span></span> ` +
                             `<button type="button" class="param-val-pill ${gInfo.cls}" interestfor="tip-ledger-gravy">${gInfo.signStr} · ${gInfo.tag}</button>` +
                             `<div style="font-size:0.69rem;color:#94a3b8;margin-top:2px;">` +
                                 `GRAVY Scale: <span style="color:#fb7185;">&lt;−0.20 Weak</span> · <span style="color:#fbbf24;">−0.20..+0.25 Mod</span> · <span style="color:#34d399;">+0.25..+0.60 Good</span> · <span style="color:#34d399;font-weight:700;">≥+0.60 Elite</span>` +
@@ -3483,7 +4192,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                         `</div>` +
                         `<div style="margin-bottom:5px;">` +
                             `<button type="button" class="param-label-btn ${scissorMainCls}" interestfor="tip-ledger-scissor" style="anchor-name: --anc-ledger-scissor;">M2 Primary Scissor:</button> ` +
-                            `<b style="color:#38bdf8">${scissorId}</b> <span style="color:#94a3b8;">(${activeScissor.org})</span> ` +
+                            `<span class="trunc-inline" data-hover-copy="1" data-copy-value="${escHtml(scissorId + ' (' + activeScissor.org + ')')}"><b style="color:#38bdf8">${escHtml(scissorId)}</b> <span style="color:#94a3b8;">(${escHtml(activeScissor.org)})</span></span> ` +
                             `<button type="button" class="param-val-pill ${mwCls}" interestfor="tip-ledger-scissor">MW ${mw} kDa · ${mwTag}</button> ` +
                             `<button type="button" class="param-val-pill ${piCls}" interestfor="tip-ledger-scissor">pI ${pi} (pH ${reactorPh})</button>` +
                         `</div>` +
@@ -3506,11 +4215,12 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                             const bestPk = pks.find(p => p.is_best) || pks[0];
                             const pb = pvInfo.posebusters || { passes_all_21: true, passed_count: 21, total_checks: 21, provenance_tag: 'as_screened_valid', min_vdw_ratio: 0.91, max_ring_rmsd_a: 0.0, raw_passes_all_21: true, was_desalted: false };
                             const pbCls = pb.passes_all_21 ? 'zone-optimal' : 'zone-danger';
-                            return `<div>` +
-                                `<button type="button" class="param-label-btn ${pbCls}" interestfor="tip-ledger-pocketvina" style="anchor-name: --anc-ledger-pocketvina;">PocketVina &amp; PoseBusters:</button> ` +
-                                `<button type="button" class="param-val-pill ${pbCls}" interestfor="tip-ledger-pocketvina">★ ${bestPk.id}/${pks.length} (${bestPk.vina_kcal_mol} kcal/mol) · ${pb.passed_count}/21 ${pb.provenance_tag} · VdW ${pb.min_vdw_ratio}</button>` +
-                            `</div>`;
+                        return `<div>` +
+                            `<button type="button" class="param-label-btn ${pbCls}" interestfor="tip-ledger-pocketvina" style="anchor-name: --anc-ledger-pocketvina;">PocketVina &amp; PoseBusters:</button> ` +
+                            `<button type="button" class="param-val-pill ${pbCls}" interestfor="tip-ledger-pocketvina">★ ${bestPk.id}/${pks.length} (${bestPk.vina_kcal_mol} kcal/mol) · ${pb.passed_count}/21 ${pb.provenance_tag} · VdW ${pb.min_vdw_ratio}</button>` +
+                        `</div>`;
                         })();
+                    observeTruncatedNames(pairDetailsEl);
 
                     const pvTipEl = document.getElementById('ledger-tip-pocketvina-body');
                     if (pvTipEl) {
@@ -3871,7 +4581,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                         `<div class="sc-kpi-cell"><div class="sc-kpi-lbl">${escHtml(it.label)}</div><div class="sc-kpi-val">${escHtml(it.value)}</div></div>`
                     ).join('') + '</div>';
                 } else if (w.kind === 'table' && Array.isArray(w.columns) && Array.isArray(w.rows)) {
-                    bodyHtml = '<div style="overflow-x:auto;"><table style="font-size:0.73rem;"><thead><tr>'
+                    bodyHtml = '<div style="overflow-x:auto;"><table class="sc-widget-table" style="font-size:0.73rem;"><thead><tr>'
                         + w.columns.map(col => `<th>${escHtml(col)}</th>`).join('')
                         + '</tr></thead><tbody>'
                         + w.rows.map(row => '<tr>' + row.map(cell => {
@@ -3883,7 +4593,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                                     return `<td><a class="sc-lens-pill is-primary" style="padding:2px 8px;font-size:0.68rem;" href="${pHref}">Inspect 3D</a></td>`;
                                 }
                             }
-                            return `<td>${escHtml(sCell)}</td>`;
+                            return `<td><span class="trunc-name" data-copy-value="${escHtml(sCell)}">${escHtml(sCell)}</span></td>`;
                         }).join('') + '</tr>').join('')
                         + '</tbody></table></div>';
                 }
@@ -3900,6 +4610,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
                     </div>
                 `;
             }).join('');
+            observeTruncatedNames(grid);
         }
 
         function switchStudioTab(tabName) {
@@ -4149,6 +4860,7 @@ FROM simulate_cascade_kinetics(${kcat1}, ${km1}, ${kcat2}, ${p.km2}, ${ki}, ${bo
             }
         });
     </script>
+
     <script type="module">
         if (!('switch' in HTMLInputElement.prototype)) {
             import('https://esm.sh/input-switch-polyfill').catch(() => {});
@@ -4741,6 +5453,10 @@ def api_swarm():
 
         scenario_dashboard = get_scenario_dashboard_payload(conn, pid)
         lens_recommendations = recommend_lenses_for_context(conn, pipeline_id=pid)
+        dossier_obj = fetch_single_dossier(conn, pid)
+        if not dossier_obj:
+            sync_and_backfill_pipeline_dossiers(conn, presets=PIPELINE_PRESETS)
+            dossier_obj = fetch_single_dossier(conn, pid)
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     min_score = round(min(scores) if scores else 0.5, 3)
@@ -4750,6 +5466,7 @@ def api_swarm():
         {
             "pipeline": pid,
             "preset": preset,
+            "dossier": dossier_obj,
             "regime_class": regime_cls_meta,
             "anchors": anchors,
             "scissors": scissors,
@@ -4780,6 +5497,59 @@ def api_swarm():
             },
             "elapsed_ms": elapsed_ms,
         }
+    )
+
+
+@app.route("/api/pipeline_dossiers")
+def api_pipeline_dossiers():
+    with psycopg.connect(DB_URI) as conn:
+        dmap = fetch_all_dossiers_map(conn)
+        if not dmap:
+            sync_and_backfill_pipeline_dossiers(conn, presets=PIPELINE_PRESETS)
+            dmap = fetch_all_dossiers_map(conn)
+    return jsonify({"count": len(dmap), "dossiers": dmap})
+
+
+@app.route("/api/pipeline_dossier/<pipeline_id>")
+def api_pipeline_dossier_single(pipeline_id: str):
+    with psycopg.connect(DB_URI) as conn:
+        doc = fetch_single_dossier(conn, pipeline_id)
+        if not doc:
+            sync_and_backfill_pipeline_dossiers(conn, presets=PIPELINE_PRESETS, try_llm=True)
+            doc = fetch_single_dossier(conn, pipeline_id)
+    if not doc:
+        return jsonify({"error": f"Unknown pipeline '{pipeline_id}'"}), 404
+    return jsonify({"dossier": doc})
+
+
+@app.route("/api/pipeline_dossiers/backfill", methods=["POST"])
+def api_pipeline_dossiers_backfill():
+    with psycopg.connect(DB_URI) as conn:
+        count = sync_and_backfill_pipeline_dossiers(
+            conn,
+            presets=PIPELINE_PRESETS,
+            try_llm=True,
+            write_notebooks_on_disk=True,
+        )
+        dmap = fetch_all_dossiers_map(conn)
+    return jsonify({"ok": True, "synced_count": count, "dossiers": dmap})
+
+
+@app.route("/api/pipeline_notebook/<pipeline_id>.ipynb")
+def api_pipeline_notebook_ipynb(pipeline_id: str):
+    with psycopg.connect(DB_URI) as conn:
+        doc = fetch_single_dossier(conn, pipeline_id)
+        if not doc:
+            sync_and_backfill_pipeline_dossiers(conn, presets=PIPELINE_PRESETS)
+            doc = fetch_single_dossier(conn, pipeline_id)
+    if not doc:
+        return jsonify({"error": f"Unknown pipeline '{pipeline_id}'"}), 404
+    nb_dict = build_jupyter_notebook_dict(doc)
+    safe_name = "".join(ch for ch in pipeline_id if ch.isalnum() or ch in ("-", "_")) or "pipeline"
+    return Response(
+        json.dumps(nb_dict, indent=2, ensure_ascii=False) + "\n",
+        mimetype="application/x-ipynb+json",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.ipynb"'},
     )
 
 

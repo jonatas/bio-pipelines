@@ -463,6 +463,41 @@ class TestMultiNodeSwarmFleet(unittest.TestCase):
             exact_atlas = int(cur.fetchone()[0] or 0)
         self.assertEqual(kaist_pol["graduated_count"], exact_atlas)
 
+    def test_no_zero_edge_starvation_across_kaist_skin_and_open_puzzles(self):
+        from base.swarm_discovery import expand_dense_node, retro_feed_open_puzzle_frontier_nodes
+        from base.swarm_policy import scout_compiled_pipeline_frontier_nodes
+
+        # 1. Both KAIST roles and skin-volatile-odor-sink roles must scout fresh unexpanded seeds
+        for pid in ("kaist-colorectal-cancer-reversion", "skin-volatile-odor-sink"):
+            for role in ("M1_Anchor", "M2_Scissor"):
+                seeds = scout_compiled_pipeline_frontier_nodes(self.conn, pid, max_seeds=6, role_filter=role)
+                self.assertGreater(
+                    len(seeds),
+                    0,
+                    f"Scouter returned 0 seeds for {pid} ({role})",
+                )
+
+        # 2. Open puzzles retro-feeding must succeed (no broken shannon_entropy SQL error) and enqueue Pending seeds
+        tx_conn = psycopg.connect(DB_URI)
+        try:
+            pz_seeds = retro_feed_open_puzzle_frontier_nodes(
+                tx_conn, max_seeds=8, target_puzzle_id="aswan-saltern-atp-potassium-osmostat"
+            )
+            self.assertGreater(len(pz_seeds), 0, "Open puzzle retro-feeder returned 0 seeds")
+
+            # 3. Expanding a freshly scouted KAIST node must discover > 0 new edges (not +0 edges)
+            kaist_m1 = scout_compiled_pipeline_frontier_nodes(
+                self.conn, "kaist-colorectal-cancer-reversion", max_seeds=4, role_filter="M1_Anchor"
+            )
+            _lat_ms, inserted_edges = expand_dense_node(tx_conn, kaist_m1[0], neighbor_limit=12, ef_search=64)
+            self.assertGreater(
+                inserted_edges,
+                0,
+                f"Expected > 0 new edges when expanding scouted KAIST node {kaist_m1[0][0]}, got {inserted_edges}",
+            )
+        finally:
+            tx_conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

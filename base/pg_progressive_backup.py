@@ -61,6 +61,7 @@ STATE_TABLES: List[Dict[str, Any]] = [
     {"table": "bio_pipeline_puzzles", "pk": "puzzle_id"},
     {"table": "bio_puzzle_slots", "pk": "puzzle_id, module_role"},
     {"table": "bio_composite_super_pipelines", "pk": "composite_id"},
+    {"table": "bio_pipeline_dossiers", "pk": "pipeline_id"},
     {"table": "bio_hypothesis_ledger", "pk": "hypothesis_id"},
     {"table": "bio_annotation_evolution", "pk": "uniprot_id"},
     {"table": "bio_agent_checkpoint", "pk": "id"},

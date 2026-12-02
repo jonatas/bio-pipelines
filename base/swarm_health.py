@@ -456,7 +456,15 @@ def compute_system_health(conn: psycopg.Connection) -> dict[str, Any]:
             SELECT
                 family_name,
                 COUNT(*) AS cnt,
-                COUNT(*) FILTER (WHERE vector_distance > 0.48 AND family_name LIKE 'Pipeline Scout (%%') AS loose_cnt,
+                COUNT(*) FILTER (
+                    WHERE family_name LIKE 'Pipeline Scout (%%'
+                      AND vector_distance > (
+                          CASE
+                              WHEN family_name LIKE 'Pipeline Scout (kaist-colorectal-cancer-reversion · %%' THEN 0.64
+                              ELSE 0.58
+                          END
+                      )
+                ) AS loose_cnt,
                 COUNT(*) FILTER (
                     WHERE family_name LIKE 'Pipeline Scout (kaist-colorectal-cancer-reversion · %%'
                       AND NOT (split_part(COALESCE(orphan_organism, ''), ' ', 1) = ANY(%s))
@@ -709,12 +717,12 @@ def compute_system_health(conn: psycopg.Connection) -> dict[str, Any]:
             c7_st = "warning"
             c7_sum = (
                 f"{len(snowball_buckets)} runaway Pending bucket(s) (>500) and "
-                f"{loose_dcos_total:,} loose Pipeline Scout edge(s) (d_cos > 0.48)"
+                f"{loose_dcos_total:,} loose Pipeline Scout edge(s) (d_cos > 0.58/0.64)"
             )
             c7_rem = {
                 "action": "trim_runaway_pending_queues",
                 "label": "✂️ Trim Runaway Pending Drift",
-                "description": "Trims >180-deep per-role Pending snowballs and loose (d_cos > 0.48) multi-hop Pipeline Scout edges to 'Explored'.",
+                "description": "Trims >180-deep per-role Pending snowballs and loose (d_cos > 0.58 / > 0.64 KAIST) multi-hop Pipeline Scout edges to 'Explored'.",
             }
         else:
             tot_scout_pend = sum(pend_total_by_pid.values())
@@ -735,7 +743,7 @@ def compute_system_health(conn: psycopg.Connection) -> dict[str, Any]:
                     "total_targeted_pending": sum(pend_total_by_pid.values()),
                 },
                 "details": snowball_buckets
-                + [f"Loose Pipeline Scout Pending edges (d_cos > 0.48): {loose_dcos_total}"],
+                + [f"Loose Pipeline Scout Pending edges (d_cos > 0.58/0.64): {loose_dcos_total}"],
                 "remediation": c7_rem,
                 "deep_link": "#policy-allocator-section",
             }
@@ -1199,6 +1207,7 @@ def execute_health_remediation(conn: psycopg.Connection, payload: dict[str, Any]
                 WITH ranked AS (
                     SELECT
                         id,
+                        family_name,
                         vector_distance,
                         ROW_NUMBER() OVER (PARTITION BY family_name ORDER BY vector_distance ASC, id ASC) AS rn
                     FROM orphan_discoveries
@@ -1210,7 +1219,15 @@ def execute_health_remediation(conn: psycopg.Connection, payload: dict[str, Any]
                 SET status = 'Explored'
                 FROM ranked rk
                 WHERE od.id = rk.id
-                  AND (rk.rn > 180 OR rk.vector_distance > 0.48);
+                  AND (
+                      rk.rn > 180
+                      OR rk.vector_distance > (
+                          CASE
+                              WHEN rk.family_name LIKE 'Pipeline Scout (kaist-colorectal-cancer-reversion · %' THEN 0.64
+                              ELSE 0.58
+                          END
+                      )
+                  );
                 """
             )
             trimmed = cur.rowcount

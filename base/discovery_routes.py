@@ -5790,6 +5790,35 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             padding: 7px 9px;
             font-size: 0.72rem;
         }
+        dialog#tel-pipeline-help-dialog {
+            width: min(960px, 95vw);
+            max-height: 90vh;
+            overflow-y: auto;
+            background: #0b1324;
+            color: #f8fafc;
+            border: 1px solid #38bdf8;
+            border-radius: 12px;
+            padding: 18px 20px;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.80);
+        }
+        dialog#tel-pipeline-help-dialog::backdrop {
+            background: rgba(2, 6, 23, 0.80);
+            backdrop-filter: blur(4px);
+        }
+        .tel-dossier-sec {
+            background: #060b16;
+            border: 1px solid #1e293b;
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin-bottom: 10px;
+        }
+        .tel-dossier-sec summary {
+            cursor: pointer;
+            font-weight: 800;
+            font-size: 0.83rem;
+            color: #38bdf8;
+            user-select: none;
+        }
         /* Swarm Policy & Resource Allocator Controls (modern-web-guidance: switch, slider, responsive-table) */
         input[type="checkbox"][switch] {
             accent-color: #38bdf8;
@@ -6387,15 +6416,22 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                             Static deterministic swimlane architecture (zero motion): <b>Left Swimlanes</b> = Open Puzzles (<code>M1&rarr;M4</code>) · <b>Center Spine (⭐)</b> = Shared Multi-Pipeline Keystone Hubs · <b>Right Swimlanes</b> = Daisy-Chained 7-Phase Composite Super-Pipelines. Click any pipeline or node to focus its correlations.
                         </div>
                     </div>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:0.69rem;font-weight:700;">
-                        <span style="color:#38bdf8;">◆ Pipeline / Handoff Hub</span>
-                        <span style="color:#34d399;">● M1 Anchor</span>
-                        <span style="color:#60a5fa;">● M2 Scissor</span>
-                        <span style="color:#a78bfa;">● M3 Sink</span>
-                        <span style="color:#f472b6;">● M4 Beacon</span>
-                        <span style="color:#fbbf24;">▲ M5·M6·M7 Bridge</span>
-                        <span style="color:#fde047;">⭐ Shared Keystone</span>
-                        <span style="color:#f59e0b;border-bottom:2px dashed #f59e0b;">- - ⏳ Open Slot</span>
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:0.69rem;font-weight:700;">
+                            <span style="color:#38bdf8;">◆ Pipeline / Handoff Hub</span>
+                            <span style="color:#34d399;">● M1 Anchor</span>
+                            <span style="color:#60a5fa;">● M2 Scissor</span>
+                            <span style="color:#a78bfa;">● M3 Sink</span>
+                            <span style="color:#f472b6;">● M4 Beacon</span>
+                            <span style="color:#fbbf24;">▲ M5·M6·M7 Bridge</span>
+                            <span style="color:#fde047;">⭐ Shared Keystone</span>
+                            <span style="color:#f59e0b;border-bottom:2px dashed #f59e0b;">- - ⏳ Open Slot</span>
+                        </div>
+                        <div role="group" aria-label="Graph zoom controls" style="display:inline-flex;align-items:center;gap:4px;background:#091020;border:1px solid #334155;border-radius:7px;padding:2px 5px;">
+                            <button type="button" class="kpi-pill-link" style="cursor:pointer;padding:2px 7px;font-size:0.72rem;border-color:#475569;color:#e2e8f0;" onclick="zoomPuzzleGraphBy(0.82)" title="Zoom out (resizes &amp; compacts labels)">🔍 &minus;</button>
+                            <button type="button" id="pg-zoom-reset-btn" class="kpi-pill-link" style="cursor:pointer;padding:2px 8px;font-size:0.7rem;border-color:#38bdf8;color:#7dd3fc;font-family:ui-monospace,monospace;" onclick="resetPuzzleGraphZoom()" title="Reset graph zoom &amp; center to 100%">100% ⌖</button>
+                            <button type="button" class="kpi-pill-link" style="cursor:pointer;padding:2px 7px;font-size:0.72rem;border-color:#475569;color:#e2e8f0;" onclick="zoomPuzzleGraphBy(1.22)" title="Zoom in (enlarges labels for close reading)">🔍 +</button>
+                        </div>
                     </div>
                 </div>
 
@@ -6565,9 +6601,48 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 </table>
             </div>
         </section>
+
+        <dialog id="tel-pipeline-help-dialog" closedby="any" aria-labelledby="tel-pipeline-help-title">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:12px;flex-wrap:wrap;">
+                <div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <h2 id="tel-pipeline-help-title" style="margin:0;font-size:1.02rem;color:#f8fafc;">📘 Pipeline Scientific Dossier &amp; Research Guide</h2>
+                        <span id="tel-pipeline-help-status" style="background:rgba(16,185,129,0.18);border:1px solid #10b981;color:#34d399;font-size:0.68rem;font-weight:800;padding:2px 8px;border-radius:999px;font-family:ui-monospace,monospace;">CURATED</span>
+                    </div>
+                    <div id="tel-pipeline-help-slug" style="font-size:0.73rem;color:#94a3b8;font-family:ui-monospace,monospace;margin-top:3px;"></div>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <a id="tel-pipeline-help-nb" class="tel-btn" style="padding:4px 10px;font-size:0.72rem;border-color:#f59e0b;color:#fde047;" href="/api/pipeline_notebook/ptfe-to-bioceramic.ipynb" download>📓 Download .ipynb Notebook</a>
+                    <button type="button" commandfor="tel-pipeline-help-dialog" command="close" style="background:#1e293b;border:1px solid #475569;color:#f8fafc;border-radius:6px;padding:5px 12px;font-weight:700;cursor:pointer;">✕ Close</button>
+                </div>
+            </div>
+            <div id="tel-pipeline-help-body" style="font-size:0.79rem;line-height:1.52;color:#e2e8f0;"></div>
+        </dialog>
     </main>
 
+    <script type="module">
+        if (!('commandForElement' in HTMLButtonElement.prototype)) {
+            import('https://esm.run/invokers-polyfill');
+        }
+    </script>
+
     <script>
+        (function() {
+            const telHelpDlg = document.getElementById('tel-pipeline-help-dialog');
+            if (telHelpDlg && !('closedBy' in HTMLDialogElement.prototype)) {
+                telHelpDlg.addEventListener('click', (event) => {
+                    if (event.target !== telHelpDlg) return;
+                    const rect = telHelpDlg.getBoundingClientRect();
+                    const inside = (
+                        rect.top <= event.clientY &&
+                        event.clientY <= rect.top + rect.height &&
+                        rect.left <= event.clientX &&
+                        event.clientX <= rect.left + rect.width
+                    );
+                    if (!inside) telHelpDlg.close();
+                });
+            }
+        })();
         var chTimeline = echarts.init(document.getElementById('chart-timeline'));
         var chCalib = echarts.init(document.getElementById('chart-calibration'));
         var chRegimes = echarts.init(document.getElementById('chart-regimes'));
@@ -6598,8 +6673,121 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
         var ACTIVE_PZ_FILTER = 'all';
         var ACTIVE_GRAPH_FOCUS_PIPELINE = '';
         var _LAST_GRAPH_SIGNATURE = '';
+        var _PG_BASE_ZOOM = 0.98;
+        var _PG_CURRENT_ZOOM = 0.98;
+        var _PG_BASE_NODES = [];
+        var _PG_BASE_LINKS = [];
+        var _PG_ROAM_RAF = null;
         var LAST_OPEN_PUZZLES = [];
         var LAST_COMPOSITE_CHAINS = [];
+        var LAST_PIPELINE_DOSSIERS = {};
+
+        function escTelDoc(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function renderTelDossierModalContent(doc) {
+            const pid = doc.pipeline_id || '';
+            const nbUrl = `/api/pipeline_notebook/${encodeURIComponent(pid)}.ipynb`;
+            const blogs = Array.isArray(doc.linked_blogs) ? doc.linked_blogs : [];
+            const notebooks = Array.isArray(doc.linked_notebooks) ? doc.linked_notebooks : [];
+            const mods = Array.isArray(doc.modules_guide) ? doc.modules_guide : [];
+
+            document.getElementById('tel-pipeline-help-title').textContent = `📘 ${doc.display_title || pid}`;
+            document.getElementById('tel-pipeline-help-slug').textContent = `Pipeline ID: ${pid} · Kind: ${doc.pipeline_kind || ''} · Backfill Source: ${doc.backfill_status || 'curated'}`;
+            document.getElementById('tel-pipeline-help-status').textContent = String(doc.backfill_status || 'curated').toUpperCase();
+            document.getElementById('tel-pipeline-help-nb').href = nbUrl;
+
+            const modRows = mods.map(m => `
+                <tr>
+                    <td style="padding:6px 8px;border-bottom:1px solid #1e293b;font-weight:800;color:#34d399;white-space:nowrap;">${escTelDoc(m.slot)}</td>
+                    <td style="padding:6px 8px;border-bottom:1px solid #1e293b;font-weight:700;color:#f8fafc;">${escTelDoc(m.role)}</td>
+                    <td style="padding:6px 8px;border-bottom:1px solid #1e293b;"><code style="color:#fde047;font-size:0.71rem;">${escTelDoc(m.gate)}</code></td>
+                    <td style="padding:6px 8px;border-bottom:1px solid #1e293b;color:#cbd5e1;white-space:normal;">${escTelDoc(m.explanation)}</td>
+                </tr>
+            `).join('');
+
+            const blogCards = blogs.map(b => `
+                <div style="padding:7px 10px;background:#0b1324;border:1px solid #1e293b;border-radius:6px;margin-bottom:6px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <a href="${escTelDoc(b.url)}" target="_blank" rel="noopener" style="color:#38bdf8;font-weight:800;text-decoration:none;">📖 ${escTelDoc(b.title)} &nearr;</a>
+                        <span style="font-size:0.69rem;color:#94a3b8;font-family:ui-monospace,monospace;">${escTelDoc(b.date || '')}</span>
+                    </div>
+                    <div style="font-size:0.73rem;color:#cbd5e1;margin-top:2px;">${escTelDoc(b.relevance || '')}</div>
+                </div>
+            `).join('');
+
+            const nbCards = notebooks.map(nb => {
+                const act = nb.url
+                    ? `<a href="${escTelDoc(nb.url)}" download class="tel-btn" style="padding:3px 9px;font-size:0.7rem;border-color:#f59e0b;color:#fde047;">⬇ Download .ipynb</a>`
+                    : `<code style="font-size:0.71rem;color:#a5f3fc;">${escTelDoc(nb.path || '')}</code>`;
+                return `
+                    <div style="padding:7px 10px;background:#0b1324;border:1px solid #1e293b;border-radius:6px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <div style="flex:1 1 360px;">
+                            <b style="color:#fde047;">📓 ${escTelDoc(nb.title)}</b>
+                            <div style="font-size:0.72rem;color:#cbd5e1;margin-top:2px;">${escTelDoc(nb.description || '')}</div>
+                        </div>
+                        <div>${act}</div>
+                    </div>
+                `;
+            }).join('');
+
+            document.getElementById('tel-pipeline-help-body').innerHTML = `
+                <details class="tel-dossier-sec" open>
+                    <summary>🎯 1. Executive Summary &amp; Why This Pipeline Matters</summary>
+                    <div style="margin-top:7px;color:#f1f5f9;"><b>Summary:</b> ${escTelDoc(doc.short_description || '')}</div>
+                    <div style="margin-top:6px;color:#cbd5e1;"><b>Scientific &amp; Industrial Motivation:</b> ${escTelDoc(doc.why_it_matters || '')}</div>
+                </details>
+                <details class="tel-dossier-sec" open>
+                    <summary>⚗️ 2. Biochemical Cascade &amp; Reactor Envelope</summary>
+                    <div style="margin-top:7px;color:#cbd5e1;">${escTelDoc(doc.biochemical_mechanism || '')}</div>
+                </details>
+                <details class="tel-dossier-sec" open>
+                    <summary>🧬 3. Module-by-Module Architecture &amp; Validation Gates (${mods.length} Slots)</summary>
+                    <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:0.74rem;">
+                        <thead><tr style="color:#94a3b8;text-align:left;"><th style="padding:5px 8px;">Slot</th><th style="padding:5px 8px;">Role / Protein</th><th style="padding:5px 8px;">Gate</th><th style="padding:5px 8px;">Rationale</th></tr></thead>
+                        <tbody>${modRows}</tbody>
+                    </table>
+                </details>
+                <details class="tel-dossier-sec" open>
+                    <summary>🧪 4. Wet-Lab &amp; Analytical Scientist Protocol Notes</summary>
+                    <div style="margin-top:7px;color:#e2e8f0;">${escTelDoc(doc.scientist_bench_notes || '')}</div>
+                </details>
+                <details class="tel-dossier-sec" open>
+                    <summary>📚 5. Linked ideia.me Research Articles (${blogs.length})</summary>
+                    <div style="margin-top:8px;">${blogCards}</div>
+                </details>
+                <details class="tel-dossier-sec" open>
+                    <summary>📓 6. Living Scientist Notebooks (.ipynb) &amp; Reproducible pg_bio SQL</summary>
+                    <div style="margin-top:8px;">${nbCards}</div>
+                    <pre style="background:#020617;border:1px solid #334155;color:#a5f3fc;padding:9px;border-radius:6px;overflow-x:auto;font-size:0.72rem;margin:8px 0 0 0;">${escTelDoc(doc.reproducible_sql || '')}</pre>
+                </details>
+            `;
+        }
+
+        function openTelPipelineDossier(pipelineId) {
+            if (!pipelineId) return;
+            const dlg = document.getElementById('tel-pipeline-help-dialog');
+            const cached = LAST_PIPELINE_DOSSIERS[pipelineId];
+            if (cached) {
+                renderTelDossierModalContent(cached);
+                if (dlg && !dlg.open) dlg.showModal();
+                return;
+            }
+            fetch('/api/pipeline_dossier/' + encodeURIComponent(pipelineId))
+                .then(r => r.json())
+                .then(res => {
+                    if (res && res.dossier) {
+                        LAST_PIPELINE_DOSSIERS[pipelineId] = res.dossier;
+                        renderTelDossierModalContent(res.dossier);
+                        if (dlg && !dlg.open) dlg.showModal();
+                    }
+                });
+        }
 
         function setPuzzleBoardFilter(mode) {
             ACTIVE_PZ_FILTER = mode || 'all';
@@ -6766,13 +6954,18 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
             const comp = (chains || []).find(c => c.composite_id === ACTIVE_GRAPH_FOCUS_PIPELINE);
             if (comp) {
                 const meta = COMPOSITE_STORY_META[comp.composite_id];
+                const nbUrl = `/api/pipeline_notebook/${encodeURIComponent(comp.composite_id)}.ipynb`;
+                const docBtns = `<button type="button" class="kpi-pill-link" style="cursor:pointer;border-color:#38bdf8;color:#7dd3fc;" onclick="openTelPipelineDossier('${comp.composite_id}')">📘 Complete Guide &amp; Blogs</button> <a class="kpi-pill-link" style="border-color:#f59e0b;color:#fde047;" href="${nbUrl}" download>📓 .ipynb</a>`;
                 banner.style.display = 'block';
                 banner.style.borderLeftColor = '#c084fc';
                 if (meta) {
                     banner.innerHTML = `
                         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
                             <b style="color:#fde047;font-size:0.82rem;">${meta.whyTitle}</b>
-                            <span style="font-size:0.69rem;color:#34d399;font-family:ui-monospace,monospace;font-weight:700;">🧪 ${comp.handoff_gist_props}/8 GiST (${fmtNum(comp.handoff_matching_pockets)} pockets) · ⚡ 96h RK4: ${comp.coupled_96h_yield_pct.toFixed(1)}% (+${comp.coupled_yield_delta_pct.toFixed(0)}%)</span>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <span style="font-size:0.69rem;color:#34d399;font-family:ui-monospace,monospace;font-weight:700;">🧪 ${comp.handoff_gist_props}/8 GiST (${fmtNum(comp.handoff_matching_pockets)} pockets) · ⚡ 96h RK4: ${comp.coupled_96h_yield_pct.toFixed(1)}% (+${comp.coupled_yield_delta_pct.toFixed(0)}%)</span>
+                                ${docBtns}
+                            </div>
                         </div>
                         <div style="color:#e2e8f0;">${meta.whyBody}</div>
                         <div class="pg-story-steps">
@@ -6782,22 +6975,29 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                         </div>
                     `;
                 } else {
-                    banner.innerHTML = `<b style="color:#e9d5ff;">🔗 ${comp.title}</b><div style="margin-top:3px;color:#cbd5e1;">Handoff: <b>${comp.handoff_molecule_label}</b> (${comp.handoff_mode}) · ${comp.regime_delta_summary}</div>`;
+                    banner.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><b style="color:#e9d5ff;">🔗 ${comp.title}</b><div>${docBtns}</div></div><div style="margin-top:3px;color:#cbd5e1;">Handoff: <b>${comp.handoff_molecule_label}</b> (${comp.handoff_mode}) · ${comp.regime_delta_summary}</div>`;
                 }
                 return;
             }
             const pz = (openPzs || []).find(p => p.puzzle_id === ACTIVE_GRAPH_FOCUS_PIPELINE);
             if (pz) {
+                const pDoc = LAST_PIPELINE_DOSSIERS[pz.puzzle_id];
+                const nbUrl = `/api/pipeline_notebook/${encodeURIComponent(pz.puzzle_id)}.ipynb`;
                 const lockedList = (pz.slots || []).filter(s => s.locked).map(s => `🟢 M${s.phase} ${s.uid}`).join(' · ');
                 const openList = (pz.slots || []).filter(s => !s.locked).map(s => `⏳ M${s.phase} (${s.role.replace(/^M\\d_/, '')})`).join(' · ');
                 banner.style.display = 'block';
                 banner.style.borderLeftColor = '#34d399';
                 banner.innerHTML = `
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">
-                        <b style="color:#34d399;font-size:0.81rem;">🧩 Open Bioprocess Puzzle: ${pz.title}</b>
-                        <span style="font-size:0.69rem;color:#38bdf8;font-family:ui-monospace,monospace;font-weight:700;">${pz.slots_filled}/4 Phases Locked · ${pz.regime_envelope}</span>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                        <b style="color:#34d399;font-size:0.81rem;">🧩 ${pDoc ? escTelDoc(pDoc.display_title) : escTelDoc(pz.title)}</b>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <span style="font-size:0.69rem;color:#38bdf8;font-family:ui-monospace,monospace;font-weight:700;">${pz.slots_filled}/4 Phases Locked · ${pz.regime_envelope}</span>
+                            <button type="button" class="kpi-pill-link" style="cursor:pointer;border-color:#38bdf8;color:#7dd3fc;" onclick="openTelPipelineDossier('${pz.puzzle_id}')">📘 Complete Guide &amp; Blogs</button>
+                            <a class="kpi-pill-link" style="border-color:#f59e0b;color:#fde047;" href="${nbUrl}" download>📓 .ipynb</a>
+                        </div>
                     </div>
-                    <div style="color:#cbd5e1;font-size:0.73rem;"><b>In Place:</b> ${lockedList || '—'} &nbsp;|&nbsp; <b style="color:#fbbf24;">Swarm Currently Hunting:</b> ${openList || 'None'} — ${pz.target_organism_rule}</div>
+                    ${pDoc ? `<div style="color:#f1f5f9;margin-bottom:4px;">${escTelDoc(pDoc.short_description)}</div>` : ''}
+                    <div style="color:#cbd5e1;font-size:0.72rem;"><b>In Place:</b> ${lockedList || '—'} &nbsp;|&nbsp; <b style="color:#fbbf24;">Swarm Currently Hunting:</b> ${openList || 'None'}</div>
                 `;
                 return;
             }
@@ -6960,41 +7160,41 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
 
                 addNode(upNodeId, {
                     name: meta ? meta.stageANode : `⚡ Stage A: ${readablePipeLabel(focusedComp.upstream_pipeline)}`,
-                    x: 150,
+                    x: 145,
                     y: 205,
                     category: 'Metabolite',
                     symbol: 'diamond',
-                    symbolSize: 30,
+                    symbolSize: 28,
                     pipeline: focusedComp.upstream_pipeline,
                     pipelines: [focusedComp.composite_id, focusedComp.upstream_pipeline],
                     detailTitle: `Stage A Upstream Supply: ${readablePipeLabel(focusedComp.upstream_pipeline)} (${focusedComp.upstream_pipeline})`,
                     detailSub: meta ? meta.stepA[1] : `Feeds ${focusedComp.handoff_molecule_label} into ${focusedComp.downstream_pipeline}`,
                     detailRule: focusedComp.regime_delta_summary,
-                    label: { position: 'bottom', distance: 8, color: '#6ee7b7', fontWeight: 800, fontSize: 10.5, lineHeight: 14 },
+                    label: { position: 'bottom', distance: 4, color: '#6ee7b7', fontWeight: 800, fontSize: 10.2, lineHeight: 13 },
                     itemStyle: { color: '#10b981', borderColor: '#a7f3d0', borderWidth: 2.5 }
                 });
 
                 addNode(downNodeId, {
                     name: meta ? meta.stageBNode : `⚡ Stage B: ${readablePipeLabel(focusedComp.downstream_pipeline)}`,
-                    x: 855,
+                    x: 860,
                     y: 205,
                     category: 'Metabolite',
                     symbol: 'diamond',
-                    symbolSize: 30,
+                    symbolSize: 28,
                     pipeline: focusedComp.downstream_pipeline,
                     pipelines: [focusedComp.composite_id, focusedComp.downstream_pipeline],
                     detailTitle: `Stage B Target Product: ${readablePipeLabel(focusedComp.downstream_pipeline)} (${focusedComp.downstream_pipeline})`,
                     detailSub: meta ? meta.stepB[1] : `Receives ${focusedComp.handoff_molecule_label} (${focusedComp.handoff_matching_pockets} GiST pockets)`,
                     detailRule: focusedComp.regime_delta_summary,
-                    label: { position: 'bottom', distance: 8, color: '#7dd3fc', fontWeight: 800, fontSize: 10.5, lineHeight: 14 },
+                    label: { position: 'bottom', distance: 4, color: '#7dd3fc', fontWeight: 800, fontSize: 10.2, lineHeight: 13 },
                     itemStyle: { color: '#38bdf8', borderColor: '#bae6fd', borderWidth: 2.5 }
                 });
 
                 [
-                    [m5Id, focusedComp.m5_exporter_uid, 'M5_Exporter', focusedComp.m5_exporter_org, focusedComp.m5_exporter_role, meta ? meta.m5Label : null, 500, 128],
-                    [m6Id, focusedComp.m6_cofactor_uid, 'M6_Cofactor', focusedComp.m6_cofactor_org, focusedComp.m6_cofactor_role, meta ? meta.m6Label : null, 548, 232],
-                    [m7Id, focusedComp.m7_chassis_uid, 'M7_Armor', focusedComp.m7_chassis_org, focusedComp.m7_chassis_role, meta ? meta.m7Label : null, 452, 334]
-                ].forEach(([nid, uid, rKey, org, desc, customLbl, nx, ny]) => {
+                    [m5Id, focusedComp.m5_exporter_uid, 'M5_Exporter', focusedComp.m5_exporter_org, focusedComp.m5_exporter_role, meta ? meta.m5Label : null, 495, 118, 'top'],
+                    [m6Id, focusedComp.m6_cofactor_uid, 'M6_Cofactor', focusedComp.m6_cofactor_org, focusedComp.m6_cofactor_role, meta ? meta.m6Label : null, 515, 254, 'bottom'],
+                    [m7Id, focusedComp.m7_chassis_uid, 'M7_Armor', focusedComp.m7_chassis_org, focusedComp.m7_chassis_role, meta ? meta.m7Label : null, 335, 312, 'bottom']
+                ].forEach(([nid, uid, rKey, org, desc, customLbl, nx, ny, lblPos]) => {
                     const isKs = Boolean(uidPipeSet[uid] && uidPipeSet[uid].size >= 2);
                     addNode(nid, {
                         name: customLbl || `${isKs ? '⭐ ' : '▲ '}${rKey.split('_')[0]} ${uid}\\n(${org})`,
@@ -7007,12 +7207,12 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                         org: org,
                         pipeline: focusedComp.composite_id,
                         symbol: isKs ? 'circle' : 'triangle',
-                        symbolSize: isKs ? 26 : 22,
+                        symbolSize: isKs ? 24 : 20,
                         detailTitle: `${isKs ? '⭐ Shared Keystone · ' : '🔗 '}${uid} · ${rKey} (${org})`,
                         detailSub: desc,
                         detailRule: `Composite Chain: ${focusedComp.title}`,
-                        label: { position: 'top', distance: 5, color: isKs ? '#fde047' : '#f1f5f9', fontWeight: 800, fontSize: 10.0, lineHeight: 13 },
-                        itemStyle: { color: roleColor[rKey] || '#fbbf24', borderColor: isKs ? '#fde047' : '#ffffff', borderWidth: isKs ? 2.8 : 1.6 }
+                        label: { position: lblPos || 'top', distance: 3, color: isKs ? '#fde047' : '#f1f5f9', fontWeight: 800, fontSize: 9.8, lineHeight: 12.5 },
+                        itemStyle: { color: roleColor[rKey] || '#fbbf24', borderColor: isKs ? '#fde047' : '#ffffff', borderWidth: isKs ? 2.6 : 1.6 }
                     });
                 });
 
@@ -7020,10 +7220,12 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     show: true,
                     formatter: txt,
                     color: col,
-                    fontSize: 9.5,
+                    fontSize: 9.2,
+                    lineHeight: 11.5,
+                    distance: 2,
                     fontWeight: 700,
                     backgroundColor: 'rgba(6, 11, 22, 0.88)',
-                    padding: [2, 5],
+                    padding: [2, 4],
                     borderRadius: 4
                 });
 
@@ -7031,20 +7233,23 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     source: upNodeId,
                     target: m5Id,
                     value: meta ? meta.edgeAtoM5 : focusedComp.handoff_molecule_label,
+                    _edgeLabelRaw: meta ? meta.edgeAtoM5 : focusedComp.handoff_molecule_label,
                     label: makeEdgeLbl(meta ? meta.edgeAtoM5 : focusedComp.handoff_molecule_label, '#fde047'),
-                    lineStyle: { color: '#fbbf24', width: 2.8, type: 'solid', curveness: -0.08 }
+                    lineStyle: { color: '#fbbf24', width: 2.6, type: 'solid', curveness: -0.07 }
                 });
                 links.push({
                     source: m5Id,
                     target: downNodeId,
                     value: meta ? meta.edgeM5toB : `${focusedComp.handoff_gist_props}/8 GiST Handoff`,
+                    _edgeLabelRaw: meta ? meta.edgeM5toB : `${focusedComp.handoff_gist_props}/8 GiST Handoff`,
                     label: makeEdgeLbl(meta ? meta.edgeM5toB : `${focusedComp.handoff_gist_props}/8 GiST Handoff`, '#6ee7b7'),
-                    lineStyle: { color: '#10b981', width: 2.8, type: 'solid', curveness: -0.08 }
+                    lineStyle: { color: '#10b981', width: 2.6, type: 'solid', curveness: -0.07 }
                 });
                 links.push({
                     source: m6Id,
                     target: downNodeId,
                     value: meta ? meta.edgeM6 : 'M6 Cofactor / Reductase Bus',
+                    _edgeLabelRaw: meta ? meta.edgeM6 : 'M6 Cofactor Bus',
                     label: makeEdgeLbl(meta ? meta.edgeM6 : 'M6 Cofactor Bus', '#fdba74'),
                     lineStyle: { color: '#f59e0b', width: 2.0, type: 'dotted', curveness: 0.04 }
                 });
@@ -7052,8 +7257,9 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     source: m7Id,
                     target: m5Id,
                     value: meta ? meta.edgeM7 : 'M7 Chassis Stability',
+                    _edgeLabelRaw: meta ? meta.edgeM7 : 'M7 Chassis Lock',
                     label: makeEdgeLbl(meta ? meta.edgeM7 : 'M7 Chassis Lock', '#e9d5ff'),
-                    lineStyle: { color: '#c084fc', width: 1.9, type: 'solid', curveness: 0.22 }
+                    lineStyle: { color: '#c084fc', width: 1.9, type: 'solid', curveness: 0.14 }
                 });
 
                 // Show any Open Puzzle sharing solved enzymes in a separated bottom reference band (never looking like an upstream feedstock!)
@@ -7065,20 +7271,20 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                         { type: 'text', left: '6%', top: 414, style: { text: '🧬 SHARED ENZYME ORIGIN (SEPARATE OPEN PUZZLE — REUSES ENZYME, NOT FEEDSTOCK INPUT)', fill: '#94a3b8', font: '700 10px ui-monospace, monospace' } }
                     );
                     sharedOpenPzs.slice(0, 2).forEach((pz, idx) => {
-                        const by = 472 + idx * 45;
+                        const by = 472 + idx * 48;
                         const pzHubId = `PZ:${pz.puzzle_id}`;
                         addNode(pzHubId, {
                             name: `🧩 ${readablePipeLabel(pz.puzzle_id)}`,
-                            x: 155,
+                            x: 150,
                             y: by,
                             category: 'Metabolite',
                             symbol: 'diamond',
-                            symbolSize: 19,
+                            symbolSize: 18,
                             pipeline: pz.puzzle_id,
                             detailTitle: `Shared-Enzyme Open Puzzle: ${pz.puzzle_id} (${pz.slots_filled}/4 Locked)`,
                             detailSub: `Separate ${pz.regime_envelope} puzzle whose solved H. mediterranei enzymes are reused in ${focusedComp.composite_id} (still missing ${(pz.slots || []).filter(s => !s.locked).map(s => 'M' + s.phase).join(', ')} for standalone brine synthesis).`,
                             detailRule: pz.target_organism_rule,
-                            label: { position: 'right', distance: 6, color: '#94a3b8', fontSize: 9.5, fontWeight: 700 },
+                            label: { position: 'bottom', distance: 3, color: '#94a3b8', fontSize: 9.2, fontWeight: 700 },
                             itemStyle: { color: '#475569', borderColor: '#cbd5e1', borderWidth: 1.5 }
                         });
                         const openSlots = (pz.slots || []).filter(s => !s.locked);
@@ -7086,7 +7292,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                             const openId = `OPEN:${pz.puzzle_id}:M${sl.phase}`;
                             addNode(openId, {
                                 name: `⏳ M${sl.phase} Open`,
-                                x: 390 + sIdx * 105,
+                                x: 395 + sIdx * 135,
                                 y: by,
                                 uid: null,
                                 role: sl.role,
@@ -7099,7 +7305,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                                 detailTitle: `⏳ Standalone Puzzle Open Slot: M${sl.phase} (${sl.role})`,
                                 detailSub: `Needed only for standalone ${pz.puzzle_id}; the composite vaccine pipeline above already has 7/7 phases solved.`,
                                 detailRule: `Required Condition: ${sl.cond || ''}`,
-                                label: { position: 'top', distance: 3, color: '#fbbf24', fontSize: 8.5 },
+                                label: { position: 'bottom', distance: 2.5, color: '#fbbf24', fontSize: 8.5 },
                                 itemStyle: { color: 'rgba(245,158,11,0.16)', borderColor: '#f59e0b', borderWidth: 1.5, borderType: 'dashed' }
                             });
                             links.push({
@@ -7418,6 +7624,34 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     }).join('');
             }
 
+            _PG_BASE_ZOOM = focusedComp ? 0.98 : (ACTIVE_GRAPH_FOCUS_PIPELINE ? 1.04 : 0.94);
+            _PG_CURRENT_ZOOM = _PG_BASE_ZOOM;
+
+            // Snapshot immutable baseline node & edge geometry/typography so zoom in/out rescales cleanly
+            _PG_BASE_NODES = nodesArr.map(nd => {
+                const baseLbl = Object.assign(
+                    { show: true, position: 'top', distance: 3, color: '#e2e8f0', fontSize: 9.5, fontWeight: 700 },
+                    nd.label || {}
+                );
+                baseLbl.distance = Math.min(Number(baseLbl.distance != null ? baseLbl.distance : 3), 4.5);
+                return Object.assign({}, nd, {
+                    _baseSymbolSize: Array.isArray(nd.symbolSize) ? nd.symbolSize.slice() : Number(nd.symbolSize || 20),
+                    _baseLabel: baseLbl
+                });
+            });
+            _PG_BASE_LINKS = links.map(lk => {
+                const baseLs = Object.assign({ width: 2.0 }, lk.lineStyle || {});
+                const baseEl = lk.label ? Object.assign({}, lk.label) : null;
+                return Object.assign({}, lk, {
+                    _baseLineWidth: Number(baseLs.width || 2.0),
+                    _baseEdgeLabel: baseEl,
+                    _edgeLabelRaw: lk._edgeLabelRaw || (baseEl ? String(baseEl.formatter || '') : '')
+                });
+            });
+
+            const initialScaled = computeZoomScaledGraphPayload(_PG_CURRENT_ZOOM, null);
+            updatePuzzleZoomBadge(_PG_CURRENT_ZOOM);
+
             chPuzzleGraph.setOption({
                 animation: false,
                 graphic: graphicHeaders,
@@ -7444,29 +7678,46 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     layout: 'none',
                     animation: false,
                     roam: true,
-                    zoom: focusedComp ? 0.98 : (ACTIVE_GRAPH_FOCUS_PIPELINE ? 1.04 : 0.94),
+                    nodeScaleRatio: 0,
+                    scaleLimit: { min: 0.55, max: 2.80 },
+                    zoom: _PG_CURRENT_ZOOM,
                     draggable: false,
                     edgeSymbol: ['none', 'arrow'],
-                    edgeSymbolSize: [4, 8],
+                    edgeSymbolSize: initialScaled.edgeSymbolSize,
                     label: {
                         show: true,
                         position: 'top',
+                        distance: 3,
                         color: '#e2e8f0',
                         fontSize: 9.5,
                         fontWeight: 700,
                         formatter: '{b}'
                     },
-                    labelLayout: {
-                        hideOverlap: !focusedComp
-                    },
-                    data: nodesArr,
-                    links: links,
+                    labelLayout: initialScaled.labelLayout,
+                    data: initialScaled.nodes,
+                    links: initialScaled.links,
                     emphasis: {
                         focus: 'adjacency',
                         lineStyle: { width: 3.5 }
                     }
                 }]
             }, true);
+
+            // Sync exact post-layout coordSys.scaleX so ECharts 5.5 Line invScale renders edge labels at exact target px
+            applyPuzzleGraphZoom(_PG_CURRENT_ZOOM, null, true);
+
+            chPuzzleGraph.off('graphroam');
+            chPuzzleGraph.on('graphroam', function(params) {
+                if (!params || params.zoom == null) return;
+                if (_PG_ROAM_RAF) cancelAnimationFrame(_PG_ROAM_RAF);
+                _PG_ROAM_RAF = requestAnimationFrame(function() {
+                    _PG_ROAM_RAF = null;
+                    const opt = chPuzzleGraph.getOption();
+                    const s0 = (opt && opt.series && opt.series[0]) || {};
+                    const liveZoom = Math.max(0.55, Math.min(2.80, Number(s0.zoom || _PG_BASE_ZOOM)));
+                    applyPuzzleGraphZoom(liveZoom, s0.center || null, true);
+                });
+            });
 
             chPuzzleGraph.off('click');
             chPuzzleGraph.on('click', function(params) {
@@ -7479,6 +7730,178 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     }
                 }
             });
+        }
+
+        function wrapEdgeTextForZoom(rawText, ratio) {
+            const txt = String(rawText || '').trim();
+            if (!txt) return '';
+            // When zoomed out substantially, compact long edge phrases so they never exceed the shortened edge span
+            if (ratio < 0.76 && txt.length > 24) {
+                const words = txt.split(/\\s+/);
+                let acc = '';
+                for (let i = 0; i < words.length; i++) {
+                    const next = acc ? (acc + ' ' + words[i]) : words[i];
+                    if (next.length > 22 && acc.length >= 10) break;
+                    acc = next;
+                }
+                return acc.length < txt.length ? (acc + '…') : txt;
+            }
+            const maxLineChars = ratio >= 1.25 ? 28 : 23;
+            if (txt.length <= maxLineChars || txt.includes('\\n')) return txt;
+            const words = txt.split(/\\s+/);
+            const mid = Math.ceil(txt.length / 2);
+            let line1 = '';
+            let splitIdx = 0;
+            for (let i = 0; i < words.length; i++) {
+                const cand = line1 ? (line1 + ' ' + words[i]) : words[i];
+                if (cand.length > maxLineChars && line1.length > 0) break;
+                line1 = cand;
+                splitIdx = i + 1;
+                if (line1.length >= mid - 2) break;
+            }
+            const line2 = words.slice(splitIdx).join(' ');
+            return line2 ? (line1 + '\\n' + line2) : line1;
+        }
+
+        function getLiveGraphGroupScaleX(fallbackRatio) {
+            try {
+                const ecModel = chPuzzleGraph && chPuzzleGraph.getModel && chPuzzleGraph.getModel();
+                const sModel = ecModel && ecModel.getSeriesByIndex(0);
+                const cs = sModel && sModel.coordinateSystem;
+                if (cs && Number(cs.scaleX) > 0.05) {
+                    return Number(cs.scaleX);
+                }
+            } catch (_e) {}
+            return Math.max(0.25, Number(fallbackRatio || 1.0));
+        }
+
+        function computeZoomScaledGraphPayload(targetZoom, explicitGroupScaleX) {
+            const baseZ = _PG_BASE_ZOOM || 0.98;
+            const ratio = Math.max(0.55, Math.min(2.85, Number(targetZoom || baseZ) / baseZ));
+            const groupScaleX = Number(explicitGroupScaleX) > 0.05 ? Number(explicitGroupScaleX) : getLiveGraphGroupScaleX(ratio);
+            const fontScale = Math.max(0.68, Math.min(1.85, Math.pow(ratio, 0.72)));
+            const symScale = Math.max(0.64, Math.min(1.75, Math.pow(ratio, 0.58)));
+            // Keep labels tightly anchored to symbols/edges across zoom out & zoom in
+            const distScale = Math.max(0.45, Math.min(1.10, Math.pow(ratio, 0.45)));
+            const lineScale = Math.max(0.72, Math.min(1.55, Math.pow(ratio, 0.38)));
+
+            const nodes = _PG_BASE_NODES.map(nd => {
+                const bl = nd._baseLabel || {};
+                const baseFs = Number(bl.fontSize || 9.5);
+                const newFs = Math.round(Math.max(6.8, Math.min(19.0, baseFs * fontScale)) * 10) / 10;
+                const baseDist = Number(bl.distance != null ? bl.distance : 3);
+                const newDist = Math.round(Math.max(1.2, Math.min(4.8, baseDist * distScale)) * 10) / 10;
+                const newSym = Array.isArray(nd._baseSymbolSize)
+                    ? [
+                        Math.round(Math.max(12, nd._baseSymbolSize[0] * symScale) * 10) / 10,
+                        Math.round(Math.max(9, nd._baseSymbolSize[1] * symScale) * 10) / 10
+                    ]
+                    : Math.round(Math.max(10, Number(nd._baseSymbolSize || 20) * symScale) * 10) / 10;
+
+                return Object.assign({}, nd, {
+                    symbolSize: newSym,
+                    label: Object.assign({}, bl, {
+                        fontSize: newFs,
+                        lineHeight: Math.round(newFs * 1.25 * 10) / 10,
+                        distance: newDist
+                    })
+                });
+            });
+
+            // ECharts 5.5.0 Line.beforeUpdate sets `label.scaleX = 1 / groupScaleX` on top of ZRender's
+            // unscaled text style, so pre-multiplying by `groupScaleX` yields exact `targetEdgeFs` screen pixels!
+            const links = _PG_BASE_LINKS.map(lk => {
+                const newLw = Math.round(Math.max(1.1, Math.min(4.5, lk._baseLineWidth * lineScale)) * 10) / 10;
+                const out = Object.assign({}, lk, {
+                    lineStyle: Object.assign({}, lk.lineStyle || {}, { width: newLw })
+                });
+                if (lk._baseEdgeLabel) {
+                    const bel = lk._baseEdgeLabel;
+                    const eBaseFs = Number(bel.fontSize || 9.2);
+                    const targetScreenFs = Math.max(6.4, Math.min(16.5, eBaseFs * fontScale));
+                    const compensatedFs = Math.round(Math.max(4.0, Math.min(42.0, targetScreenFs * groupScaleX)) * 10) / 10;
+                    const targetScreenDist = Math.max(0.8, Math.min(2.4, Number(bel.distance != null ? bel.distance : 1.5) * distScale));
+                    const padV = Math.max(1, Math.round(1.6 * groupScaleX * Math.min(1.25, fontScale)));
+                    const padH = Math.max(2, Math.round(4.0 * groupScaleX * Math.min(1.3, fontScale)));
+                    out.label = Object.assign({}, bel, {
+                        formatter: wrapEdgeTextForZoom(lk._edgeLabelRaw, ratio),
+                        fontSize: compensatedFs,
+                        lineHeight: Math.round(compensatedFs * 1.22 * 10) / 10,
+                        distance: Math.round(targetScreenDist * 10) / 10,
+                        padding: [padV, padH],
+                        borderRadius: Math.max(2, Math.round(3.5 * groupScaleX))
+                    });
+                }
+                return out;
+            });
+
+            return {
+                nodes: nodes,
+                links: links,
+                edgeSymbolSize: [
+                    Math.max(3, Math.round(4 * symScale)),
+                    Math.max(5, Math.round(8 * symScale))
+                ],
+                labelLayout: {
+                    hideOverlap: ratio < 0.82,
+                    moveOverlap: 'shiftY'
+                }
+            };
+        }
+
+        function updatePuzzleZoomBadge(zoomVal) {
+            const btn = document.getElementById('pg-zoom-reset-btn');
+            if (!btn) return;
+            const pct = Math.round((Number(zoomVal || _PG_BASE_ZOOM) / (_PG_BASE_ZOOM || 0.98)) * 100);
+            btn.textContent = `${pct}% ⌖`;
+        }
+
+        function applyPuzzleGraphZoom(nextZoom, nextCenter, coordSysAlreadyUpdated) {
+            if (!chPuzzleGraph || !_PG_BASE_NODES.length) return;
+            const clamped = Math.max(0.55, Math.min(2.80, Number(nextZoom || _PG_BASE_ZOOM)));
+            const prevZoom = _PG_CURRENT_ZOOM || _PG_BASE_ZOOM || 0.98;
+            const curScaleX = getLiveGraphGroupScaleX(clamped / (_PG_BASE_ZOOM || 0.98));
+            const predictedScaleX = coordSysAlreadyUpdated ? curScaleX : (curScaleX * (clamped / prevZoom));
+            _PG_CURRENT_ZOOM = clamped;
+            updatePuzzleZoomBadge(clamped);
+            const scaled = computeZoomScaledGraphPayload(clamped, predictedScaleX);
+            const seriesPatch = {
+                zoom: clamped,
+                edgeSymbolSize: scaled.edgeSymbolSize,
+                labelLayout: scaled.labelLayout,
+                data: scaled.nodes,
+                links: scaled.links
+            };
+            if (nextCenter) seriesPatch.center = nextCenter;
+            // Hide fixed-position swimlane divider line when zoomed/panned away from 100% so it never cuts across nodes
+            const ratio = clamped / (_PG_BASE_ZOOM || 0.98);
+            const curOpt = chPuzzleGraph.getOption();
+            const curGraphic = (curOpt && curOpt.graphic && curOpt.graphic[0] && curOpt.graphic[0].elements) || null;
+            if (Array.isArray(curGraphic) && curGraphic.length > 3) {
+                const showBands = (ratio >= 0.84 && ratio <= 1.16);
+                const updatedGraphic = curGraphic.map((g, idx) => {
+                    if (idx >= 3) {
+                        return Object.assign({}, g, { invisible: !showBands });
+                    }
+                    return g;
+                });
+                chPuzzleGraph.setOption({ graphic: updatedGraphic, series: [seriesPatch] });
+            } else {
+                chPuzzleGraph.setOption({ series: [seriesPatch] });
+            }
+        }
+
+        function zoomPuzzleGraphBy(factor) {
+            if (!chPuzzleGraph) return;
+            const opt = chPuzzleGraph.getOption();
+            const s0 = (opt && opt.series && opt.series[0]) || {};
+            const curZ = Number(s0.zoom || _PG_CURRENT_ZOOM || _PG_BASE_ZOOM);
+            applyPuzzleGraphZoom(curZ * Number(factor || 1.0), s0.center || null);
+        }
+
+        function resetPuzzleGraphZoom() {
+            if (!chPuzzleGraph) return;
+            renderPuzzleRoutingGraph(LAST_OPEN_PUZZLES, LAST_COMPOSITE_CHAINS, true);
         }
 
         function renderCompositeChainsRows(chains) {
@@ -7512,7 +7935,9 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                             <div class="pz-kpi-actions">
                                 <span class="pz-pending-pill" style="border-color:#10b981;color:#34d399;" title="Chemical Handoff: ${cr.handoff_molecule_label} (${cr.handoff_smiles}) matches ${cr.handoff_matching_pockets} 3D pockets at ≥7/8 GiST properties and is PAINS-clean">🧪 ${cr.handoff_gist_props}/8 GiST (${fmtNum(cr.handoff_matching_pockets)} pockets · PAINS-Free)</span>
                                 <span class="pz-yield-pill" title="Stage A 48h Yield: ${cr.stage1_48h_yield_pct.toFixed(1)}% -> Coupled 96h Two-Pipeline Yield: ${cr.coupled_96h_yield_pct.toFixed(1)}% (+${cr.coupled_yield_delta_pct.toFixed(1)}% vs uncoupled)">⚡ 96h RK4: ${cr.coupled_96h_yield_pct.toFixed(1)}% (+${cr.coupled_yield_delta_pct.toFixed(0)}%)</span>
-                                <div style="display:flex;gap:4px;">
+                                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                                    <button type="button" class="tel-btn" style="padding:3px 7px;font-size:0.69rem;border-color:#38bdf8;color:#7dd3fc;cursor:pointer;" onclick="openTelPipelineDossier('${cr.composite_id}')" title="Open complete scientist help section, linked ideia.me blogs, and reproducible SQL">📘 Guide</button>
+                                    <a class="tel-btn" style="padding:3px 7px;font-size:0.69rem;border-color:#f59e0b;color:#fde047;" href="/api/pipeline_notebook/${encodeURIComponent(cr.composite_id)}.ipynb" download title="Download runnable Scientist Jupyter Notebook (.ipynb)">📓 .ipynb</a>
                                     <button type="button" class="tel-btn" style="padding:3px 7px;font-size:0.69rem;border-color:#fde047;color:#fde047;cursor:pointer;" onclick="focusPipelineInGraph('${cr.composite_id}', true)" title="Focus ${cr.composite_id} in the Static Routing Graph">🕸️ Graph</button>
                                     <a class="tel-btn" style="padding:3px 7px;font-size:0.69rem;border-color:#10b981;color:#34d399;" href="${upUrl}" title="Open Upstream Pipeline ${cr.upstream_pipeline}">⚡ Stage A</a>
                                     <a class="tel-btn" style="padding:3px 7px;font-size:0.69rem;border-color:#c084fc;color:#e9d5ff;" href="${downUrl}" title="Open Downstream Pipeline ${cr.downstream_pipeline}">⚡ Stage B</a>
@@ -7655,6 +8080,11 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                 const missClean = String(pz.missing_slot_hint || '').replace(/"/g, '&quot;');
                 const isFocused = ACTIVE_GRAPH_FOCUS_PIPELINE === pz.puzzle_id;
 
+                const pDoc = LAST_PIPELINE_DOSSIERS[pz.puzzle_id];
+                const pzDescHtml = pDoc && pDoc.short_description
+                    ? `<div style="margin:3px 0 7px 0;padding:5px 8px;background:rgba(2,6,23,0.60);border-left:3px solid #38bdf8;border-radius:5px;font-size:0.71rem;color:#cbd5e1;line-height:1.4;">${escTelDoc(pDoc.short_description)}</div>`
+                    : '';
+
                 return `
                     <article id="pz-card-${pz.puzzle_id}" data-pipeline-id="${pz.puzzle_id}" class="puzzle-card ${isThree ? '' : 'is-two-phase'} ${isFocused ? 'is-focused-highlight' : ''}">
                         <div class="pz-card-top">
@@ -7662,6 +8092,8 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                                 ${stBadge}
                                 <a href="#puzzle-routing-graph-wrap" onclick="event.preventDefault(); focusPipelineInGraph('${pz.puzzle_id}', true);" class="pz-slug tel-metric-link" title="${slugTip}">${pz.puzzle_id}</a>
                                 <span style="background:#020617;border:1px solid #334155;color:#94a3b8;padding:1px 7px;border-radius:999px;font-size:0.67rem;font-weight:700;" title="${pz.regime_envelope}">🌡️ ${pz.temp_c}°C · pH ${pz.ph}</span>
+                                <button type="button" class="tel-btn" style="padding:2px 7px;font-size:0.67rem;border-color:#38bdf8;color:#7dd3fc;cursor:pointer;" onclick="openTelPipelineDossier('${pz.puzzle_id}')" title="Open complete scientist help section, linked blogs, and reproducible SQL">📘 Guide</button>
+                                <a class="tel-btn" style="padding:2px 7px;font-size:0.67rem;border-color:#f59e0b;color:#fde047;" href="/api/pipeline_notebook/${encodeURIComponent(pz.puzzle_id)}.ipynb" download title="Download runnable Scientist Jupyter Notebook (.ipynb)">📓 .ipynb</a>
                             </div>
                             <div class="pz-kpi-actions">
                                 <a href="/discovery?limit=puzzle-pending&amp;puzzle=${encodeURIComponent(pz.puzzle_id)}" class="pz-pending-pill" title="${pendTip}">🛰️ ${(relPend / 1000).toFixed(1)}K Pending · ${fmtNum(dirHub)} Hub</a>
@@ -7669,6 +8101,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                                 ${actionBtn}
                             </div>
                         </div>
+                        ${pzDescHtml}
                         <div class="pz-slots-grid">
                             ${slotsHtml}
                         </div>
@@ -8004,6 +8437,7 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     `).join('');
 
                     // 5b. Render Any-Order Open Bioprocess Puzzle Board (3/4 Near-Lock + 2/4 Combinatorial Seeds + M5/M6/M7 Composite Chains + Routing Graph)
+                    LAST_PIPELINE_DOSSIERS = d.pipeline_dossiers || LAST_PIPELINE_DOSSIERS || {};
                     const allPzs = d.pipeline_puzzles || [];
                     LAST_OPEN_PUZZLES = allPzs.filter(x => x.slots_filled < 4);
                     LAST_COMPOSITE_CHAINS = d.composite_super_pipelines || [];
@@ -8011,17 +8445,27 @@ TELEMETRY_DASHBOARD_HTML_TEMPLATE = """
                     renderCompositeChainsRows(LAST_COMPOSITE_CHAINS);
                     renderPuzzleRoutingGraph(LAST_OPEN_PUZZLES, LAST_COMPOSITE_CHAINS);
 
-                    // 6. Render 10 Compiled 4-Module Bio-Pipelines & RangeFinder GiST Matrix
+                    // 6. Render Compiled 4-Module Bio-Pipelines & RangeFinder GiST Matrix
                     const pgm = d.pipeline_gist_matrix || [];
                     const pgmEl = document.getElementById('pipelines-gist-tbody');
                     if (pgmEl) {
                         pgmEl.innerHTML = pgm.map(p => {
                             const rk4Url = `/?pipeline=${encodeURIComponent(p.pipeline)}`;
+                            const pDoc = LAST_PIPELINE_DOSSIERS[p.pipeline] || LAST_PIPELINE_DOSSIERS[p.pipeline === 'pet-plastics-upcycling' ? 'plastics-upcycling' : p.pipeline];
+                            const firstBlog = (pDoc && Array.isArray(pDoc.linked_blogs) && pDoc.linked_blogs[0]) ? pDoc.linked_blogs[0] : null;
+                            const blogPillHtml = firstBlog
+                                ? `<a href="${escTelDoc(firstBlog.url)}" target="_blank" rel="noopener" class="kpi-pill-link" style="margin-top:4px;font-size:0.67rem;border-color:#c084fc;color:#e9d5ff;" title="${escTelDoc(firstBlog.title)}">📖 ${escTelDoc(firstBlog.slug)} &nearr;</a>`
+                                : '';
                             return `
                                 <tr>
                                     <th>
                                         <a class="tel-metric-link" href="${rk4Url}" title="Open ${p.pipeline} in 4-Module RK4 Digital Twin"><b style="color:#38bdf8;">${p.pipeline}</b></a><br>
-                                        <span style="color:#94a3b8;font-size:0.72rem;font-weight:400;">${p.title}</span>
+                                        <span style="color:#cbd5e1;font-size:0.72rem;font-weight:500;">${pDoc ? escTelDoc(pDoc.short_description) : p.title}</span>
+                                        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                                            <button type="button" class="kpi-pill-link" style="cursor:pointer;font-size:0.67rem;border-color:#38bdf8;color:#7dd3fc;" onclick="openTelPipelineDossier('${p.pipeline}')">📘 Pipeline Guide (${pDoc && pDoc.linked_blogs ? pDoc.linked_blogs.length : 1} blogs)</button>
+                                            <a class="kpi-pill-link" style="font-size:0.67rem;border-color:#f59e0b;color:#fde047;" href="/api/pipeline_notebook/${encodeURIComponent(p.pipeline)}.ipynb" download>📓 .ipynb</a>
+                                            ${blogPillHtml}
+                                        </div>
                                     </th>
                                     <td>
                                         <b style="color:#f8fafc;">${p.temp_c}°C · pH ${p.ph}</b><br>
@@ -9421,9 +9865,48 @@ TPP_LAB_HTML_TEMPLATE = """
                 </table>
             </div>
         </section>
+
+        <dialog id="tel-pipeline-help-dialog" closedby="any" aria-labelledby="tel-pipeline-help-title">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:12px;flex-wrap:wrap;">
+                <div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <h2 id="tel-pipeline-help-title" style="margin:0;font-size:1.02rem;color:#f8fafc;">📘 Pipeline Scientific Dossier &amp; Research Guide</h2>
+                        <span id="tel-pipeline-help-status" style="background:rgba(16,185,129,0.18);border:1px solid #10b981;color:#34d399;font-size:0.68rem;font-weight:800;padding:2px 8px;border-radius:999px;font-family:ui-monospace,monospace;">CURATED</span>
+                    </div>
+                    <div id="tel-pipeline-help-slug" style="font-size:0.73rem;color:#94a3b8;font-family:ui-monospace,monospace;margin-top:3px;"></div>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <a id="tel-pipeline-help-nb" class="tel-btn" style="padding:4px 10px;font-size:0.72rem;border-color:#f59e0b;color:#fde047;" href="/api/pipeline_notebook/ptfe-to-bioceramic.ipynb" download>📓 Download .ipynb Notebook</a>
+                    <button type="button" commandfor="tel-pipeline-help-dialog" command="close" style="background:#1e293b;border:1px solid #475569;color:#f8fafc;border-radius:6px;padding:5px 12px;font-weight:700;cursor:pointer;">✕ Close</button>
+                </div>
+            </div>
+            <div id="tel-pipeline-help-body" style="font-size:0.79rem;line-height:1.52;color:#e2e8f0;"></div>
+        </dialog>
     </main>
 
+    <script type="module">
+        if (!('commandForElement' in HTMLButtonElement.prototype)) {
+            import('https://esm.run/invokers-polyfill');
+        }
+    </script>
+
     <script>
+        (function() {
+            const telHelpDlg = document.getElementById('tel-pipeline-help-dialog');
+            if (telHelpDlg && !('closedBy' in HTMLDialogElement.prototype)) {
+                telHelpDlg.addEventListener('click', (event) => {
+                    if (event.target !== telHelpDlg) return;
+                    const rect = telHelpDlg.getBoundingClientRect();
+                    const inside = (
+                        rect.top <= event.clientY &&
+                        event.clientY <= rect.top + rect.height &&
+                        rect.left <= event.clientX &&
+                        event.clientX <= rect.left + rect.width
+                    );
+                    if (!inside) telHelpDlg.close();
+                });
+            }
+        })();
         var chTppMelting = echarts.init(document.getElementById('chart-tpp-melting'));
         var chTppLandscape = echarts.init(document.getElementById('chart-tpp-landscape'));
         var _tppCascadesList = [];
@@ -10870,6 +11353,17 @@ def api_swarm_telemetry():
                 except Exception:
                     pass
 
+        pipeline_dossiers_map = {}
+        try:
+            try:
+                from base.pipeline_dossiers import fetch_all_dossiers_map
+            except ImportError:
+                from pipeline_dossiers import fetch_all_dossiers_map
+            with psycopg.connect(DB_URI, connect_timeout=2) as _dconn:
+                pipeline_dossiers_map = fetch_all_dossiers_map(_dconn)
+        except Exception:
+            pipeline_dossiers_map = {}
+
         new_payload = {
             'summary': summary,
             'regime_breakdown': regime_breakdown,
@@ -10882,6 +11376,7 @@ def api_swarm_telemetry():
             'pipeline_gist_matrix': pipeline_gist_matrix,
             'pipeline_puzzles': pipeline_puzzles,
             'composite_super_pipelines': composite_super_pipelines,
+            'pipeline_dossiers': pipeline_dossiers_map,
             'benein_reversion_runs': benein_reversion_runs,
             'agent_checkpoint': agent_checkpoint,
             'agent_hypotheses': agent_hypotheses,

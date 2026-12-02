@@ -714,6 +714,14 @@ def run_hypothesis_evolution_cycle(
                 cur.execute(schema_sql)
                 cur.execute(pareto_sql)
                 conn.commit()
+            try:
+                try:
+                    from base.pipeline_dossiers import sync_and_backfill_pipeline_dossiers
+                except ImportError:
+                    from pipeline_dossiers import sync_and_backfill_pipeline_dossiers
+                sync_and_backfill_pipeline_dossiers(conn, try_llm=True)
+            except Exception:
+                conn.rollback()
 
             cur.execute("SELECT last_scanned_edge_id, total_cycles_run FROM bio_agent_checkpoint WHERE id = 1;")
             last_edge_id, cycles_run = cur.fetchone()
@@ -1154,6 +1162,14 @@ def run_hypothesis_evolution_cycle(
                 (new_max_edge_id, tot_ann, tot_hyp),
             )
             conn.commit()
+            try:
+                try:
+                    from base.pipeline_dossiers import sync_and_backfill_pipeline_dossiers
+                except ImportError:
+                    from pipeline_dossiers import sync_and_backfill_pipeline_dossiers
+                sync_and_backfill_pipeline_dossiers(conn, try_llm=True)
+            except Exception:
+                conn.rollback()
 
             cellgemma_rows = []
             if want_cellgemma:

@@ -729,9 +729,14 @@ def scout_compiled_pipeline_frontier_nodes(
     want_m1 = role_filter in (None, "", "M1_Anchor")
     want_m2 = role_filter in (None, "", "M2_Scissor")
     per_role = max(2, max_seeds if (want_m1 ^ want_m2) else (max_seeds + 1) // 2)
+    is_kaist = pipeline_id == "kaist-colorectal-cancer-reversion"
+    nprobe = 18 if is_kaist else 10
+    cand_win = 1200 if is_kaist else 280
+    max_dist = 0.64 if is_kaist else 0.58
+    shortlist_per_hub = max(4, min(8, per_role))
     with conn.cursor() as cur:
         try:
-            cur.execute("SET LOCAL prism.nprobe = 10;")
+            cur.execute(f"SET LOCAL prism.nprobe = {nprobe};")
             cur.execute("SET LOCAL hnsw.ef_search = 128;")
             cur.execute("SET LOCAL synchronous_commit = off;")
             cur.execute(
@@ -750,8 +755,7 @@ def scout_compiled_pipeline_frontier_nodes(
                           AND a.module_role = 'M1_Anchor'
                           AND p.embedding IS NOT NULL
                         ORDER BY
-                            (a.uniprot_id IN ('Q9Y261', 'P10242', 'P35222', 'Q13485') AND a.shannon_entropy >= 99.0) DESC,
-                            md5(a.uniprot_id || EXTRACT(MINUTE FROM NOW())::int::text) ASC
+                            md5(a.uniprot_id || clock_timestamp()::text) ASC
                         LIMIT 8
                     )
                     UNION ALL
@@ -768,12 +772,12 @@ def scout_compiled_pipeline_frontier_nodes(
                           AND s.module_role = 'M2_Scissor'
                           AND p.embedding IS NOT NULL
                         ORDER BY
-                            md5(s.uniprot_id || (EXTRACT(EPOCH FROM NOW())::bigint / 5)::text) ASC
-                        LIMIT 14
+                            md5(s.uniprot_id || clock_timestamp()::text) ASC
+                        LIMIT 10
                     )
                 ),
-                hnsw_scout AS (
-                    SELECT
+                raw_shortlist AS MATERIALIZED (
+                    SELECT DISTINCT ON (rh.mod_role, nb.uniprot_id)
                         rh.mod_role,
                         rh.hub_uid,
                         rh.hub_org,
@@ -796,7 +800,7 @@ def scout_compiled_pipeline_frontier_nodes(
                                 (p2.embedding <=> rh.hub_emb) AS dist
                             FROM proteins p2
                             WHERE p2.uniprot_id <> rh.hub_uid
-                              AND p2.name LIKE '%%OS=%%'
+                                AND p2.name LIKE '%%OS=%%'
                             ORDER BY p2.embedding <=> rh.hub_emb ASC
                             LIMIT %s
                         ) h
@@ -825,10 +829,38 @@ def scout_compiled_pipeline_frontier_nodes(
                                 AND od.status IN ('Explored', 'Exploring', 'Pending')
                           )
                         ORDER BY
+                            (h.dist <= 0.48) DESC,
                             (rh.mod_role = 'M2_Scissor' AND length(h.sequence) BETWEEN 160 AND 680) DESC,
                             h.dist ASC
                         LIMIT %s
                     ) nb ON TRUE
+                    ORDER BY rh.mod_role, nb.uniprot_id, (nb.dist <= 0.48) DESC, nb.dist ASC
+                ),
+                ranked_shortlist AS (
+                    SELECT
+                        rs.*,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY rs.mod_role
+                            ORDER BY
+                                (NOT EXISTS (
+                                    SELECT 1 FROM orphan_discoveries b0
+                                    WHERE b0.bait_id = rs.cand_uid AND b0.family_name = rs.fam_tag
+                                )) DESC,
+                                (rs.vec_dist <= 0.48) DESC,
+                                rs.vec_dist ASC
+                        ) AS role_rn
+                    FROM raw_shortlist rs
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM orphan_discoveries b
+                        WHERE b.bait_id = rs.cand_uid
+                          AND b.family_name = rs.fam_tag
+                        OFFSET 36 LIMIT 1
+                    )
+                ),
+                hnsw_scout AS (
+                    SELECT *
+                    FROM ranked_shortlist
+                    WHERE role_rn <= %s
                 ),
                 upsert_pending AS (
                     INSERT INTO orphan_discoveries (
@@ -849,7 +881,7 @@ def scout_compiled_pipeline_frontier_nodes(
                         hs.cand_org,
                         hs.vec_dist,
                         'Pending',
-                        ROUND(GREATEST(0.65, 1.0 - hs.vec_dist)::numeric, 4)
+                        ROUND(GREATEST(0.60, 1.0 - hs.vec_dist)::numeric, 4)
                     FROM hnsw_scout hs
                     WHERE NOT EXISTS (
                         SELECT 1 FROM orphan_discoveries e
@@ -872,9 +904,10 @@ def scout_compiled_pipeline_frontier_nodes(
                     want_m1, pipeline_id,
                     want_m2, pipeline_id,
                     pipeline_id,
-                    1000 if pipeline_id == "kaist-colorectal-cancer-reversion" else 240,
-                    0.58 if pipeline_id == "kaist-colorectal-cancer-reversion" else 0.48,
-                    pipeline_id, pipeline_id, per_role,
+                    cand_win,
+                    max_dist,
+                    pipeline_id, pipeline_id, shortlist_per_hub,
+                    per_role,
                 ),
             )
             rows = cur.fetchall()
@@ -885,7 +918,8 @@ def scout_compiled_pipeline_frontier_nodes(
             if not conn.autocommit:
                 conn.commit()
             return rows[:max_seeds]
-        except Exception:
+        except Exception as exc:
+            print(f"[Pipeline Scout] Warning scouting {pipeline_id}: {exc}")
             if not conn.autocommit:
                 conn.rollback()
             return []
@@ -941,7 +975,12 @@ def graduate_pipeline_discoveries_to_atlas(
                         ws.vdist AS vector_distance
                     FROM wave_scout ws
                     JOIN proteins p ON p.uniprot_id = ws.uid
-                    WHERE ws.vdist <= 0.58
+                    WHERE ws.vdist <= (
+                        CASE
+                            WHEN ws.fam LIKE 'Pipeline Scout (kaist-colorectal-cancer-reversion · %%' THEN 0.64
+                            ELSE 0.58
+                        END
+                    )
                       AND length(p.sequence) BETWEEN 55 AND 900
                     ORDER BY ws.uid, ws.fam, ws.vdist ASC
                 ),
