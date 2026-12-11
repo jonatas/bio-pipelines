@@ -86,6 +86,7 @@ HTML_TEMPLATE = """
             <button class="help-btn" style="background: rgba(244, 63, 94, 0.16); color: #fb7185; border-color: #f43f5e;" onclick="window.location.href='/tpp'">🌡️ TPP Lab</button>
             <button class="help-btn" style="background: rgba(245, 158, 11, 0.16); color: #fbbf24; border-color: #f59e0b;" onclick="window.location.href='/cards' + (window.currentNode1Id && window.currentNode2Id ? '?hub=' + encodeURIComponent(window.currentNode1Id) + '&challenger=' + encodeURIComponent(window.currentNode2Id) + '&node1=' + encodeURIComponent(window.currentNode1Id) + '&node2=' + encodeURIComponent(window.currentNode2Id) : '')"><svg class="cmp-ms-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.53 19.65l1.34.56v-9.03l-2.43 5.86c-.41 1.02.08 2.19 1.09 2.61zm19.5-3.7L17.07 3.98a2.013 2.013 0 0 0-1.81-1.23c-.26 0-.53.04-.79.15L7.1 5.95a1.999 1.999 0 0 0-1.08 2.6l4.96 11.97a1.998 1.998 0 0 0 2.6 1.08l7.36-3.05a1.994 1.994 0 0 0 1.09-2.6zM7.88 8.75c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-2 11c0 1.1.9 2 2 2h1.45l-3.45-8.34v6.34z"/></svg> Cards</button>
             <button class="help-btn" style="background: rgba(56, 189, 248, 0.16); color: #38bdf8; border-color: #0ea5e9;" onclick="window.location.href='/galaxy'">🌌 3D Galaxy</button>
+            <button class="help-btn" style="background: rgba(168, 85, 247, 0.20); color: #e9d5ff; border-color: #a855f7;" onclick="window.location.href='/prism-galaxy'">🔭 PRISM Index 3D</button>
             <button class="help-btn" style="background: rgba(192, 132, 252, 0.15); color: #c084fc; border-color: #a855f7;" onclick="window.location.href='/telemetry'"><svg class="cmp-ms-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/></svg> Telemetry</button>
             <button class="help-btn" style="background: rgba(16, 185, 129, 0.14); color: #34d399; border-color: #10b981;" onclick="window.open('/compare' + (window.currentNode1Id && window.currentNode2Id ? '?node1=' + window.currentNode1Id + '&node2=' + window.currentNode2Id : ''), '_blank')">🔬 3D Lab</button>
             <button class="help-btn" onclick="openHelpCenter('vector')">Wiki</button>
@@ -13019,6 +13020,7 @@ GALAXY_HTML_TEMPLATE = """
                     </select>
                 </div>
                 <button class="gal-btn" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#34d399;" onclick="openCompound3DModal('A0A1H7ISK7')">🧬 Compound 3D (10 Orgs)</button>
+                <a class="gal-btn" style="border-color:#a855f7; color:#e9d5ff; background:rgba(168,85,247,0.16);" href="/prism-galaxy">🔭 PRISM Index 3D</a>
                 <a class="gal-btn" style="border-color:#10b981; color:#34d399;" href="/">🧬 Pipelines</a>
                 <a class="gal-btn" style="border-color:#c084fc; color:#c084fc;" href="/telemetry">📊 Telemetry</a>
                 <a class="gal-btn" style="border-color:#f59e0b; color:#fbbf24;" href="/cards">🃏 Cards</a>
@@ -14387,6 +14389,1704 @@ def api_compound_3d(hub_id):
             'models': models_out,
         }
     )
+
+
+# =============================================================================
+# LAYER 28: RAW PRISM 8KB INDEX OBSERVATORY & 3D MANIFOLD EXPLORER
+# =============================================================================
+
+PRISM_INDEX_GALAXY_CACHE = {'ts': 0.0, 'payload': None}
+
+PRISM_GALAXY_HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <title>PRISM Raw Index 3D Observatory | pg_bio</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #030712;
+            color: #f8fafc;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .visually-hidden:where(:not(:focus-within, :active)) {
+            position: absolute !important;
+            clip-path: inset(50%) !important;
+            overflow: hidden !important;
+            width: 1px !important;
+            height: 1px !important;
+            margin: -1px !important;
+            padding: 0 !important;
+            border: 0 !important;
+            white-space: nowrap !important;
+        }
+        .skip-link:focus-visible {
+            position: fixed;
+            top: 8px;
+            left: 8px;
+            z-index: 200;
+            background: #0ea5e9;
+            color: #020617;
+            font-weight: 800;
+            padding: 8px 14px;
+            border-radius: 6px;
+            text-decoration: none;
+        }
+        :where(a:any-link, button, select, input, summary, canvas):focus-visible {
+            outline: 3px solid #38bdf8;
+            outline-offset: 2px;
+        }
+        .prism-header {
+            background: rgba(2, 6, 23, 0.96);
+            border-bottom: 1px solid #1e293b;
+            padding: 10px 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            z-index: 20;
+        }
+        .prism-top-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .prism-brand h1 {
+            margin: 0;
+            font-size: 1.06rem;
+            color: #e9d5ff;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .prism-brand p {
+            margin: 2px 0 0 0;
+            font-size: 0.75rem;
+            color: #94a3b8;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .prism-nav {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .p-btn {
+            min-block-size: 30px;
+            min-inline-size: 30px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: #0f172a;
+            color: #e2e8f0;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 5px 11px;
+            font-size: 0.76rem;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+            transition: background 0.14s, border-color 0.14s, color 0.14s;
+        }
+        .p-btn:hover {
+            background: #1e293b;
+            border-color: #38bdf8;
+            color: #f8fafc;
+        }
+        .p-btn[aria-pressed="true"] {
+            background: rgba(168, 85, 247, 0.24);
+            border-color: #c084fc;
+            color: #f3e8ff;
+            box-shadow: 0 0 12px rgba(168, 85, 247, 0.28);
+        }
+        .prism-lens-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding-top: 6px;
+            border-top: 1px solid rgba(30, 41, 59, 0.75);
+        }
+        .lens-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .lens-label {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #94a3b8;
+            margin-right: 2px;
+        }
+        .prism-workspace {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1fr 430px;
+            min-height: 0;
+        }
+        @media (max-width: 1040px) {
+            .prism-workspace {
+                grid-template-columns: 1fr;
+                overflow-y: auto;
+            }
+        }
+        #prism-canvas-stage {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            min-height: 480px;
+            background: radial-gradient(circle at 48% 46%, #0d1630 0%, #030712 76%);
+            overflow: hidden;
+            content-visibility: auto;
+            contain-intrinsic-size: auto none auto 640px;
+        }
+        @supports not (content-visibility: auto) {
+            #prism-canvas-stage {
+                contain: layout style paint;
+            }
+        }
+        #prism-3d-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            cursor: grab;
+            touch-action: none;
+        }
+        #prism-3d-canvas:active {
+            cursor: grabbing;
+        }
+        .prism-hud {
+            position: absolute;
+            left: 16px;
+            bottom: 16px;
+            z-index: 10;
+            background: rgba(2, 6, 23, 0.88);
+            border: 1px solid #1e293b;
+            border-radius: 10px;
+            padding: 10px 14px;
+            max-width: 430px;
+            backdrop-filter: blur(8px);
+            font-size: 0.74rem;
+            pointer-events: auto;
+        }
+        .prism-hud h2 {
+            margin: 0 0 6px 0;
+            font-size: 0.76rem;
+            color: #c084fc;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        .hud-legend {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5px 12px;
+            color: #cbd5e1;
+        }
+        .hud-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .hud-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+        .hud-axes {
+            margin-top: 8px;
+            padding-top: 6px;
+            border-top: 1px solid #1e293b;
+            color: #94a3b8;
+            font-size: 0.71rem;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .prism-hover-tip {
+            position: absolute;
+            pointer-events: none;
+            z-index: 15;
+            background: rgba(2, 6, 23, 0.94);
+            border: 1px solid #38bdf8;
+            border-radius: 8px;
+            padding: 7px 10px;
+            font-size: 0.73rem;
+            color: #f8fafc;
+            max-width: 300px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+        }
+        .prism-sidebar {
+            background: #060b16;
+            border-left: 1px solid #1e293b;
+            padding: 14px 16px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            content-visibility: auto;
+            contain-intrinsic-size: auto 430px auto 780px;
+        }
+        @supports not (content-visibility: auto) {
+            .prism-sidebar {
+                contain: layout style paint;
+            }
+        }
+        .p-card {
+            background: #0b1324;
+            border: 1px solid #1e293b;
+            border-radius: 10px;
+            padding: 12px 14px;
+        }
+        .p-card h2 {
+            margin: 0 0 4px 0;
+            font-size: 0.9rem;
+            color: #f8fafc;
+        }
+        .p-card .p-sub {
+            font-size: 0.73rem;
+            color: #94a3b8;
+            margin-bottom: 8px;
+        }
+        .kv-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-top: 6px;
+        }
+        .kv-box {
+            background: #050914;
+            border: 1px solid #1e293b;
+            border-radius: 6px;
+            padding: 6px 8px;
+        }
+        .kv-box .k {
+            font-size: 0.66rem;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+        .kv-box .v {
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: #38bdf8;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            margin-top: 2px;
+        }
+        .meter-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            margin-top: 8px;
+        }
+        .meter-row {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .meter-head {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.72rem;
+            color: #cbd5e1;
+        }
+        .meter-track {
+            height: 7px;
+            background: #020617;
+            border-radius: 999px;
+            border: 1px solid #1e293b;
+            overflow: hidden;
+        }
+        .meter-fill {
+            height: 100%;
+            border-radius: 999px;
+            transition: width 0.22s ease;
+        }
+        .bridge-list, .member-list, .walsh-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            margin-top: 6px;
+        }
+        .row-btn {
+            width: 100%;
+            text-align: left;
+            background: #050914;
+            color: #f8fafc;
+            border: 1px solid #1e293b;
+            border-radius: 7px;
+            padding: 8px 10px;
+            font-size: 0.74rem;
+            cursor: pointer;
+            transition: border-color 0.14s, background 0.14s;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .row-btn:hover {
+            border-color: #c084fc;
+            background: rgba(168, 85, 247, 0.09);
+        }
+        .row-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-weight: 700;
+        }
+        .tag-pill {
+            display: inline-block;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.66rem;
+            font-weight: 700;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .walsh-item {
+            background: #050914;
+            border: 1px solid #1e293b;
+            border-radius: 6px;
+            padding: 6px 8px;
+            font-size: 0.71rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+        .walsh-item.soar-knife {
+            border-color: #f59e0b;
+            background: rgba(245, 158, 11, 0.10);
+        }
+        dialog#prism-3d-dialog {
+            width: min(1320px, 95vw);
+            height: min(840px, 90vh);
+            background: #060b16;
+            color: #f8fafc;
+            border: 1px solid #38bdf8;
+            border-radius: 12px;
+            padding: 0;
+            box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8);
+            overflow: hidden;
+        }
+        dialog#prism-3d-dialog::backdrop {
+            background: rgba(2, 6, 23, 0.82);
+            backdrop-filter: blur(5px);
+        }
+        .dlg-shell {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            height: 100%;
+        }
+        .dlg-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 16px;
+            background: #020617;
+            border-bottom: 1px solid #1e293b;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .dlg-bar h2 {
+            margin: 0;
+            font-size: 0.95rem;
+            color: #38bdf8;
+        }
+        #prism-compare-iframe {
+            flex: 1;
+            width: 100%;
+            border: 0;
+            background: #030712;
+        }
+        .a11y-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.72rem;
+            margin-top: 6px;
+        }
+        .a11y-table th, .a11y-table td {
+            border: 1px solid #1e293b;
+            padding: 4px 6px;
+            text-align: left;
+        }
+        .a11y-table th {
+            background: #0f172a;
+            color: #cbd5e1;
+        }
+    </style>
+</head>
+<body>
+    <a href="#prism-page-title" class="skip-link visually-hidden">Skip to PRISM 3D Observatory</a>
+    <div id="prism-live-status" aria-live="polite" aria-atomic="true" class="visually-hidden"></div>
+
+    <header class="prism-header">
+        <div class="prism-top-row">
+            <div class="prism-brand">
+                <h1 id="prism-page-title" tabindex="-1">🔭 PRISM Raw 8KB Index Observatory &amp; 3D Manifold</h1>
+                <p id="prism-meta-sub">Decoding pg_vectorsearch 0.2.0 shared-buffer pages via pg_bio...</p>
+            </div>
+            <nav aria-label="Primary" class="prism-nav">
+                <a class="p-btn" style="border-color:#0ea5e9; color:#38bdf8;" href="/galaxy">🌌 Organism Galaxy</a>
+                <a class="p-btn" style="border-color:#10b981; color:#34d399;" href="/">🧬 Pipelines</a>
+                <a class="p-btn" style="border-color:#f59e0b; color:#fbbf24;" href="/cards">🃏 Cards</a>
+                <a class="p-btn" style="border-color:#10b981; color:#34d399;" href="/compare">🔬 3D Lab</a>
+                <a class="p-btn" href="/discovery">🛰️ Swarm</a>
+            </nav>
+        </div>
+
+        <div class="prism-lens-bar">
+            <div class="lens-group" role="group" aria-label="3D Coordinate Projection Lens">
+                <span class="lens-label">3D Index Lens:</span>
+                <button type="button" class="p-btn lens-btn" data-lens="spectral" aria-pressed="true">🌐 Spectral MDS 3D (BioVec3)</button>
+                <button type="button" class="p-btn lens-btn" data-lens="divergence" aria-pressed="false">⛰️ Novelty &amp; RaBitQ Radius Landscape</button>
+                <button type="button" class="p-btn lens-btn" data-lens="soar" aria-pressed="false">🌉 SOAR Saddle-Point Elevation</button>
+            </div>
+            <div class="lens-group">
+                <label for="prism-l0-filter" class="lens-label">Super-Clade (L0):</label>
+                <select id="prism-l0-filter" class="p-btn" style="background:#020617; color:#38bdf8;">
+                    <option value="all">All 96 Level-0 Super-Centroids</option>
+                </select>
+                <button type="button" id="btn-toggle-bridges" class="p-btn" aria-pressed="true">🔗 SOAR Filaments</button>
+                <button type="button" id="btn-reset-camera" class="p-btn">🎯 Reset View</button>
+            </div>
+        </div>
+    </header>
+
+    <main id="prism-main" class="prism-workspace">
+        <div id="prism-canvas-stage">
+            <canvas id="prism-3d-canvas" tabindex="0" role="application"
+                aria-label="Interactive 3D PRISM Index Manifold. Drag or press Arrow keys to orbit, plus or minus to zoom, bracket keys to cycle clusters, and Enter to drill into cluster posting pages."></canvas>
+            <div id="prism-hover-tip" class="prism-hover-tip" hidden></div>
+
+            <div class="prism-hud">
+                <h2>On-Disk Index Geometry Legend</h2>
+                <div class="hud-legend">
+                    <div class="hud-item"><span class="hud-dot" style="background:#38bdf8; box-shadow:0 0 8px #38bdf8;"></span><span>Level-0 Root Centroid (blks 1..3)</span></div>
+                    <div class="hud-item"><span class="hud-dot" style="background:#34d399;"></span><span>Level-1 Leaf Centroid (exact f32)</span></div>
+                    <div class="hud-item"><span class="hud-dot" style="background:#f43f5e; box-shadow:0 0 8px #f43f5e;"></span><span>Cross-L0 SOAR Saddle Bridge</span></div>
+                    <div class="hud-item"><span class="hud-dot" style="background:#facc15;"></span><span>POPCNT 1-Bit RaBitQ Member</span></div>
+                </div>
+                <div class="hud-axes" id="prism-axis-caption">
+                    <span>X, Y, Z: Global-Mean-Centered Exact Centroid Spectral MDS ([-85, +85] BioVec3)</span>
+                    <span>Keyboard: Arrows = Orbit · +/- = Zoom · [ / ] = Cycle Clusters · Enter = Drill Down</span>
+                </div>
+            </div>
+        </div>
+
+        <aside class="prism-sidebar" aria-label="PRISM Raw Index Cluster Inspector">
+            <div class="p-card">
+                <h2 id="insp-title">Select a Centroid Star or SOAR Bridge</h2>
+                <div class="p-sub" id="insp-sub">Click any star or filament to decode its live 8KB posting chain via bio_prism_project_cluster_members_3d + TidScan.</div>
+                <div class="kv-grid">
+                    <div class="kv-box"><div class="k">8KB Head Block</div><div class="v" id="kv-blk">—</div></div>
+                    <div class="kv-box"><div class="k">Level-0 Realm</div><div class="v" id="kv-l0">—</div></div>
+                    <div class="kv-box"><div class="k">RaBitQ Radius ||x-c||</div><div class="v" id="kv-rad">—</div></div>
+                    <div class="kv-box"><div class="k">Mutational Dipole</div><div class="v" id="kv-dipole">—</div></div>
+                </div>
+
+                <div class="meter-stack">
+                    <div class="meter-row">
+                        <div class="meter-head"><span>🧂 Halophilic Acidity (Mean pI)</span><strong id="m-val-pi">—</strong></div>
+                        <div class="meter-track"><div class="meter-fill" id="m-bar-pi" style="width:0%; background:#f43f5e;"></div></div>
+                    </div>
+                    <div class="meter-row">
+                        <div class="meter-head"><span>💧 Membrane vs. Aqueous (Mean GRAVY)</span><strong id="m-val-gravy">—</strong></div>
+                        <div class="meter-track"><div class="meter-fill" id="m-bar-gravy" style="width:0%; background:#38bdf8;"></div></div>
+                    </div>
+                    <div class="meter-row">
+                        <div class="meter-head"><span>🌑 Dark-Proteome Orphan Density</span><strong id="m-val-dark">—</strong></div>
+                        <div class="meter-track"><div class="meter-fill" id="m-bar-dark" style="width:0%; background:#c084fc;"></div></div>
+                    </div>
+                </div>
+                <div id="insp-motifs" style="margin-top:8px; font-size:0.72rem; color:#cbd5e1;"></div>
+            </div>
+
+            <div class="p-card" id="walsh-card" hidden>
+                <h2>🔬 Cross-Index Active-Site Pocket Syndrome</h2>
+                <div class="p-sub" id="walsh-sub">Walsh-Hadamard 6-bit pocket dipoles (bio_explain_walsh_centroid)</div>
+                <div class="walsh-list" id="walsh-list"></div>
+            </div>
+
+            <div class="p-card">
+                <h2>🌉 Top Cross-L0 SOAR Saddle-Point Bridges</h2>
+                <div class="p-sub">Voronoi boundary proteins replicated across distinct Level-0 super-realms (soar_lambda = 1)</div>
+                <div class="bridge-list" id="soar-bridges-list"></div>
+            </div>
+
+            <div class="p-card">
+                <h2>🧬 Decoded Posting-Chain Members (POPCNT 3D)</h2>
+                <div class="p-sub" id="members-sub">Zero-heap-read 1-bit RaBitQ tangent projection + O(1) TidScan metadata</div>
+                <div class="member-list" id="cluster-members-list"></div>
+            </div>
+
+            <details class="p-card">
+                <summary style="cursor:pointer; font-size:0.78rem; font-weight:700; color:#94a3b8;">Accessible Tabular Summary of Level-0 Super-Centroids</summary>
+                <table class="a11y-table">
+                    <caption>Top PRISM Level-0 Super-Centroids by Divergence &amp; SOAR Bridge Degree</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">L0 ID</th>
+                            <th scope="col">3D BioVec3</th>
+                            <th scope="col">Mean Radius</th>
+                            <th scope="col">SOAR Bridges</th>
+                        </tr>
+                    </thead>
+                    <tbody id="a11y-l0-tbody"></tbody>
+                </table>
+            </details>
+        </aside>
+    </main>
+
+    <dialog id="prism-3d-dialog" closedby="any" aria-labelledby="prism-dialog-title">
+        <div class="dlg-shell">
+            <div class="dlg-bar">
+                <h2 id="prism-dialog-title">3D Structural &amp; Pocket Comparison</h2>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <a id="dlg-ext-link" class="p-btn" href="/compare" target="_blank" rel="noopener">↗ Open Full Tab</a>
+                    <button type="button" id="dlg-close-btn" class="p-btn" style="border-color:#f43f5e; color:#fb7185;">✕ Close</button>
+                </div>
+            </div>
+            <iframe id="prism-compare-iframe" title="Side-by-side 3D protein structure and active-site pocket inspector" src="about:blank"></iframe>
+        </div>
+    </dialog>
+
+    <script>
+    (function () {
+        'use strict';
+
+        // Safe DOM helper (strictly avoids innerHTML with dynamic data)
+        function mkEl(tag, cls, text) {
+            const node = document.createElement(tag);
+            if (cls) node.className = cls;
+            if (text !== undefined && text !== null) node.textContent = String(text);
+            return node;
+        }
+
+        function clearEl(node) {
+            while (node.firstChild) node.removeChild(node.firstChild);
+        }
+
+        const liveRegion = document.getElementById('prism-live-status');
+        let liveTimer = null;
+        function announcePolite(msg) {
+            if (liveTimer) clearTimeout(liveTimer);
+            liveTimer = setTimeout(function () {
+                liveRegion.textContent = msg;
+            }, 140);
+        }
+
+        // Light-dismiss fallback for browsers without native HTMLDialogElement.closedBy
+        const dlg = document.getElementById('prism-3d-dialog');
+        const dlgIframe = document.getElementById('prism-compare-iframe');
+        document.getElementById('dlg-close-btn').addEventListener('click', function () {
+            dlg.close();
+        });
+        dlg.addEventListener('close', function () {
+            dlgIframe.src = 'about:blank';
+        });
+        if (!('closedBy' in HTMLDialogElement.prototype)) {
+            dlg.addEventListener('click', function (event) {
+                if (event.target !== dlg) return;
+                const rect = dlg.getBoundingClientRect();
+                const inside = (
+                    rect.top <= event.clientY &&
+                    event.clientY <= rect.top + rect.height &&
+                    rect.left <= event.clientX &&
+                    event.clientX <= rect.left + rect.width
+                );
+                if (!inside) dlg.close();
+            });
+        }
+
+        function openPair3DDialog(id1, id2, labelText) {
+            const url = '/compare/' + encodeURIComponent(id1) + '/' + encodeURIComponent(id2);
+            document.getElementById('prism-dialog-title').textContent =
+                '3D Structure & Pocket Superposition: ' + id1 + ' × ' + id2 + (labelText ? ' (' + labelText + ')' : '');
+            document.getElementById('dlg-ext-link').href = url;
+            dlgIframe.src = url;
+            dlg.showModal();
+            announcePolite('Opened 3D structure comparison dialog for ' + id1 + ' and ' + id2);
+        }
+
+        // Palette for 96 Level-0 Super-Centroids (golden-angle HSL -> crisp RGB)
+        const L0_PALETTE = [];
+        for (let i = 0; i < 96; i++) {
+            const hue = (i * 137.508) % 360;
+            L0_PALETTE.push('hsl(' + hue.toFixed(1) + ', 82%, 62%)');
+        }
+
+        const stage = document.getElementById('prism-canvas-stage');
+        const canvas = document.getElementById('prism-3d-canvas');
+        const ctx = canvas.getContext('2d');
+        const hoverTip = document.getElementById('prism-hover-tip');
+
+        let state = {
+            meta: null,
+            l0Nodes: [],
+            l1Nodes: [],
+            nodeByCluster: new Map(),
+            bridges: [],
+            memberStars: [],
+            currentLens: 'spectral',
+            filterL0: 'all',
+            showBridges: true,
+            selectedClusterId: null,
+            partnerClusterId: null,
+            hoveredItem: null,
+            cycleIndex: 0,
+            // 3D Camera Orbit State
+            yaw: 0.52,
+            pitch: 0.28,
+            zoom: 3.1,
+            targetX: 0,
+            targetY: 0,
+            targetZ: 0,
+            goalTargetX: 0,
+            goalTargetY: 0,
+            goalTargetZ: 0,
+            goalZoom: 3.1,
+            dragging: false,
+            dragMoved: false,
+            lastMx: 0,
+            lastMy: 0,
+            animRunning: true,
+            projectedScreen: []
+        };
+
+        function resizeCanvas() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const w = stage.clientWidth || 800;
+            const h = stage.clientHeight || 600;
+            canvas.width = Math.floor(w * dpr);
+            canvas.height = Math.floor(h * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        function nodeLensCoords(n) {
+            if (state.currentLens === 'divergence') {
+                const zElev = ((n.divergence_cos - 0.96) * 320.0) + ((n.mean_member_radius - 0.38) * 260.0);
+                return [n.pos_x, n.pos_y, Math.max(-85, Math.min(85, zElev))];
+            }
+            if (state.currentLens === 'soar') {
+                const deg = n.bridge_degree || 0;
+                const zBridge = -50.0 + Math.min(135.0, Math.log1p(deg) * 44.0);
+                return [n.pos_x, n.pos_y, zBridge];
+            }
+            return [n.pos_x, n.pos_y, n.pos_z];
+        }
+
+        function projectPoint3D(x, y, z, w, h, cosY, sinY, cosP, sinP) {
+            const dx = x - state.targetX;
+            const dy = y - state.targetY;
+            const dz = z - state.targetZ;
+
+            const rx = dx * cosY - dz * sinY;
+            const rz1 = dx * sinY + dz * cosY;
+            const ry = dy * cosP - rz1 * sinP;
+            const rz = dy * sinP + rz1 * cosP;
+
+            const camDist = 250.0;
+            const depth = rz + camDist;
+            if (depth < 18.0) return null;
+            const fov = 220.0 * state.zoom;
+            const scale = fov / depth;
+            return {
+                sx: w * 0.5 + rx * scale,
+                sy: h * 0.5 - ry * scale,
+                depth: depth,
+                scale: scale
+            };
+        }
+
+        function renderFrame() {
+            if (!state.animRunning) return;
+
+            // Smooth camera interpolation
+            state.targetX += (state.goalTargetX - state.targetX) * 0.12;
+            state.targetY += (state.goalTargetY - state.targetY) * 0.12;
+            state.targetZ += (state.goalTargetZ - state.targetZ) * 0.12;
+            state.zoom += (state.goalZoom - state.zoom) * 0.12;
+            if (!state.dragging && state.selectedClusterId === null) {
+                state.yaw += 0.0014;
+            }
+
+            const w = stage.clientWidth || 800;
+            const h = stage.clientHeight || 600;
+            ctx.clearRect(0, 0, w, h);
+
+            const cosY = Math.cos(state.yaw);
+            const sinY = Math.sin(state.yaw);
+            const cosP = Math.cos(state.pitch);
+            const sinP = Math.sin(state.pitch);
+
+            const filterL0Num = state.filterL0 === 'all' ? null : parseInt(state.filterL0, 10);
+            const focusSet = new Set();
+            if (state.selectedClusterId !== null) focusSet.add(state.selectedClusterId);
+            if (state.partnerClusterId !== null) focusSet.add(state.partnerClusterId);
+
+            // 1. Draw subtle 3D coordinate axes crosshairs at origin
+            const axesEnds = [
+                [75, 0, 0, 'rgba(56,189,248,0.18)'],
+                [-75, 0, 0, 'rgba(56,189,248,0.08)'],
+                [0, 75, 0, 'rgba(52,211,153,0.18)'],
+                [0, -75, 0, 'rgba(52,211,153,0.08)'],
+                [0, 0, 75, 'rgba(192,132,252,0.22)'],
+                [0, 0, -75, 'rgba(192,132,252,0.08)']
+            ];
+            const pOrig = projectPoint3D(0, 0, 0, w, h, cosY, sinY, cosP, sinP);
+            if (pOrig) {
+                for (let i = 0; i < axesEnds.length; i++) {
+                    const ae = axesEnds[i];
+                    const pe = projectPoint3D(ae[0], ae[1], ae[2], w, h, cosY, sinY, cosP, sinP);
+                    if (pe) {
+                        ctx.beginPath();
+                        ctx.moveTo(pOrig.sx, pOrig.sy);
+                        ctx.lineTo(pe.sx, pe.sy);
+                        ctx.strokeStyle = ae[3];
+                        ctx.lineWidth = 1;
+                        ctx.stroke();
+                    }
+                }
+            }
+
+            // 2. Draw SOAR Evolutionary Saddle-Point Bridge Filaments
+            if (state.showBridges && state.bridges.length > 0) {
+                for (let i = 0; i < state.bridges.length; i++) {
+                    const br = state.bridges[i];
+                    if (filterL0Num !== null && br.parent_l0_a !== filterL0Num && br.parent_l0_b !== filterL0Num) {
+                        continue;
+                    }
+                    const na = state.nodeByCluster.get(br.cluster_a);
+                    const nb = state.nodeByCluster.get(br.cluster_b);
+                    if (!na || !nb) continue;
+                    const ca = nodeLensCoords(na);
+                    const cb = nodeLensCoords(nb);
+                    const pa = projectPoint3D(ca[0], ca[1], ca[2], w, h, cosY, sinY, cosP, sinP);
+                    const pb = projectPoint3D(cb[0], cb[1], cb[2], w, h, cosY, sinY, cosP, sinP);
+                    if (!pa || !pb) continue;
+
+                    const isSelectedBridge = focusSet.has(br.cluster_a) && focusSet.has(br.cluster_b);
+                    const touchesSelected = focusSet.size === 0 || focusSet.has(br.cluster_a) || focusSet.has(br.cluster_b);
+                    ctx.beginPath();
+                    ctx.moveTo(pa.sx, pa.sy);
+                    ctx.lineTo(pb.sx, pb.sy);
+                    if (isSelectedBridge) {
+                        ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+                        ctx.lineWidth = 2.6;
+                    } else if (br.cross_l0) {
+                        ctx.strokeStyle = touchesSelected ? 'rgba(244, 63, 94, 0.42)' : 'rgba(244, 63, 94, 0.07)';
+                        ctx.lineWidth = touchesSelected ? 1.35 : 0.7;
+                    } else {
+                        ctx.strokeStyle = touchesSelected ? 'rgba(56, 189, 248, 0.30)' : 'rgba(56, 189, 248, 0.05)';
+                        ctx.lineWidth = 0.9;
+                    }
+                    ctx.stroke();
+                }
+            }
+
+            // 3. Project L1 Leaf Centroids, L0 Super-Centroids, and Drilled-Down RaBitQ Member Stars
+            const drawQueue = [];
+            const hitTargets = [];
+
+            for (let i = 0; i < state.l1Nodes.length; i++) {
+                const n = state.l1Nodes[i];
+                if (filterL0Num !== null && n.parent_l0 !== filterL0Num) continue;
+                const c = nodeLensCoords(n);
+                const p = projectPoint3D(c[0], c[1], c[2], w, h, cosY, sinY, cosP, sinP);
+                if (!p) continue;
+                const isSel = focusSet.has(n.cluster_id);
+                const dimmed = focusSet.size > 0 && !isSel && n.parent_l0 !== (state.nodeByCluster.get(state.selectedClusterId)?.parent_l0 ?? -99);
+                const rad = Math.max(1.8, Math.min(9.5, (isSel ? 5.2 : 2.5) * p.scale * 0.42));
+                drawQueue.push({
+                    kind: 'l1',
+                    node: n,
+                    sx: p.sx,
+                    sy: p.sy,
+                    depth: p.depth,
+                    r: rad,
+                    color: L0_PALETTE[n.parent_l0 % 96],
+                    alpha: isSel ? 1.0 : (dimmed ? 0.14 : 0.78),
+                    isSel: isSel
+                });
+            }
+
+            for (let i = 0; i < state.l0Nodes.length; i++) {
+                const n = state.l0Nodes[i];
+                if (filterL0Num !== null && n.parent_l0 !== filterL0Num) continue;
+                const c = nodeLensCoords(n);
+                const p = projectPoint3D(c[0], c[1], c[2], w, h, cosY, sinY, cosP, sinP);
+                if (!p) continue;
+                const dimmed = focusSet.size > 0 && n.parent_l0 !== (state.nodeByCluster.get(state.selectedClusterId)?.parent_l0 ?? -99);
+                const rad = Math.max(3.8, Math.min(15.0, 5.4 * p.scale * 0.45));
+                drawQueue.push({
+                    kind: 'l0',
+                    node: n,
+                    sx: p.sx,
+                    sy: p.sy,
+                    depth: p.depth,
+                    r: rad,
+                    color: L0_PALETTE[n.parent_l0 % 96],
+                    alpha: dimmed ? 0.18 : 0.92,
+                    isSel: false
+                });
+            }
+
+            for (let i = 0; i < state.memberStars.length; i++) {
+                const m = state.memberStars[i];
+                const baseNode = state.nodeByCluster.get(m.cluster_id);
+                let mx = m.pos_x, my = m.pos_y, mz = m.pos_z;
+                if (baseNode && state.currentLens !== 'spectral') {
+                    const lc = nodeLensCoords(baseNode);
+                    mx = lc[0] + (m.pos_x - baseNode.pos_x);
+                    my = lc[1] + (m.pos_y - baseNode.pos_y);
+                    mz = lc[2] + (m.pos_z - baseNode.pos_z);
+                }
+                const p = projectPoint3D(mx, my, mz, w, h, cosY, sinY, cosP, sinP);
+                if (!p) continue;
+                const rad = Math.max(2.2, Math.min(8.0, (m.is_soar_bridge ? 4.2 : 2.8) * p.scale * 0.4));
+                drawQueue.push({
+                    kind: 'member',
+                    member: m,
+                    sx: p.sx,
+                    sy: p.sy,
+                    depth: p.depth - 0.5,
+                    r: rad,
+                    color: m.is_soar_bridge ? '#f43f5e' : (m.is_dark ? '#c084fc' : '#facc15'),
+                    alpha: 0.96,
+                    isSel: m.is_soar_bridge
+                });
+            }
+
+            // Painter's algorithm back-to-front sort
+            drawQueue.sort(function (a, b) { return b.depth - a.depth; });
+
+            for (let i = 0; i < drawQueue.length; i++) {
+                const d = drawQueue[i];
+                ctx.globalAlpha = d.alpha;
+                if (d.kind === 'l0') {
+                    ctx.beginPath();
+                    ctx.arc(d.sx, d.sy, d.r * 1.45, 0, Math.PI * 2);
+                    ctx.strokeStyle = d.color;
+                    ctx.lineWidth = 1.4;
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.arc(d.sx, d.sy, d.r * 0.65, 0, Math.PI * 2);
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.fill();
+                    hitTargets.push(d);
+                } else {
+                    if (d.isSel) {
+                        ctx.beginPath();
+                        ctx.arc(d.sx, d.sy, d.r * 2.1, 0, Math.PI * 2);
+                        ctx.fillStyle = d.kind === 'member' ? 'rgba(244,63,94,0.32)' : 'rgba(250,204,21,0.28)';
+                        ctx.fill();
+                    }
+                    ctx.beginPath();
+                    ctx.arc(d.sx, d.sy, d.r, 0, Math.PI * 2);
+                    ctx.fillStyle = d.color;
+                    ctx.fill();
+                    hitTargets.push(d);
+                }
+            }
+            ctx.globalAlpha = 1.0;
+            state.projectedScreen = hitTargets;
+
+            requestAnimationFrame(renderFrame);
+        }
+
+        // Efficient Background Processing (modern-web-guidance: contentvisibilityautostatechange + IntersectionObserver fallback)
+        function pauseLoop() {
+            state.animRunning = false;
+        }
+        function resumeLoop() {
+            if (!state.animRunning) {
+                state.animRunning = true;
+                requestAnimationFrame(renderFrame);
+            }
+        }
+        stage.addEventListener('contentvisibilityautostatechange', function (event) {
+            if (event.skipped) pauseLoop();
+            else resumeLoop();
+        });
+        if (!('contentVisibility' in document.documentElement.style) && 'IntersectionObserver' in window) {
+            const io = new IntersectionObserver(function (entries) {
+                entries.forEach(function (entry) {
+                    if (entry.isIntersecting) resumeLoop();
+                    else pauseLoop();
+                });
+            }, { rootMargin: '200px' });
+            io.observe(stage);
+        }
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) pauseLoop();
+            else resumeLoop();
+        });
+
+        // Pointer & Keyboard 3D Controls
+        function pickAt(mx, my) {
+            let best = null;
+            let bestDist = 14.0;
+            for (let i = state.projectedScreen.length - 1; i >= 0; i--) {
+                const it = state.projectedScreen[i];
+                const d = Math.hypot(mx - it.sx, my - it.sy);
+                const tol = Math.max(8.0, it.r + 4.0);
+                if (d <= tol && d < bestDist) {
+                    bestDist = d;
+                    best = it;
+                }
+            }
+            return best;
+        }
+
+        canvas.addEventListener('pointerdown', function (e) {
+            state.dragging = true;
+            state.dragMoved = false;
+            state.lastMx = e.clientX;
+            state.lastMy = e.clientY;
+            canvas.setPointerCapture(e.pointerId);
+        });
+
+        canvas.addEventListener('pointermove', function (e) {
+            const rect = canvas.getBoundingClientRect();
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
+
+            if (state.dragging) {
+                const dx = e.clientX - state.lastMx;
+                const dy = e.clientY - state.lastMy;
+                if (Math.hypot(dx, dy) > 2) state.dragMoved = true;
+                state.yaw += dx * 0.0065;
+                state.pitch = Math.max(-1.42, Math.min(1.42, state.pitch + dy * 0.0065));
+                state.lastMx = e.clientX;
+                state.lastMy = e.clientY;
+                hoverTip.hidden = true;
+                return;
+            }
+
+            const hit = pickAt(mx, my);
+            state.hoveredItem = hit;
+            if (!hit) {
+                hoverTip.hidden = true;
+                return;
+            }
+            clearEl(hoverTip);
+            if (hit.kind === 'member') {
+                const m = hit.member;
+                hoverTip.appendChild(mkEl('div', null, m.uniprot_id + (m.is_soar_bridge ? ' · SOAR Saddle Bridge' : ' · RaBitQ Member')));
+                const sub = mkEl('div', null, m.desc + ' (' + m.organism + ') · ||x-c||=' + m.radial_dist.toFixed(3));
+                sub.style.color = '#94a3b8';
+                hoverTip.appendChild(sub);
+            } else if (hit.kind === 'l0') {
+                const n = hit.node;
+                hoverTip.appendChild(mkEl('div', null, 'Level-0 Super-Centroid #' + n.parent_l0 + ' (' + (n.guild_label || '96 Leaf Clusters') + ')'));
+                const sub = mkEl('div', null, 'Mean ||x-c||=' + n.mean_member_radius.toFixed(3) + ' · SOAR Bridges=' + (n.bridge_degree || 0));
+                sub.style.color = '#38bdf8';
+                hoverTip.appendChild(sub);
+            } else {
+                const n = hit.node;
+                hoverTip.appendChild(mkEl('div', null, 'Leaf Cluster #' + n.cluster_id + ' (L0 #' + n.parent_l0 + ' · blk ' + n.head_blkno + ')'));
+                const sub = mkEl('div', null, 'Click to decode 8KB posting chain · ||x-c||=' + n.mean_member_radius.toFixed(3));
+                sub.style.color = '#34d399';
+                hoverTip.appendChild(sub);
+            }
+            hoverTip.style.left = Math.min(rect.width - 290, mx + 14) + 'px';
+            hoverTip.style.top = Math.max(10, my - 12) + 'px';
+            hoverTip.hidden = false;
+        });
+
+        canvas.addEventListener('pointerup', function (e) {
+            const wasMoved = state.dragMoved;
+            state.dragging = false;
+            if (wasMoved) return;
+            const rect = canvas.getBoundingClientRect();
+            const hit = pickAt(e.clientX - rect.left, e.clientY - rect.top);
+            if (!hit) return;
+            if (hit.kind === 'l1') {
+                drillIntoCluster(hit.node.cluster_id, null);
+            } else if (hit.kind === 'l0') {
+                if (hit.node.rep_leaf_id !== undefined && hit.node.rep_leaf_id !== null) {
+                    drillIntoCluster(hit.node.rep_leaf_id, null);
+                }
+            } else if (hit.kind === 'member' && hit.member.partner_id) {
+                openPair3DDialog(hit.member.uniprot_id, hit.member.partner_id, 'PRISM Intra-Cluster Neighbor');
+            }
+        });
+
+        canvas.addEventListener('wheel', function (e) {
+            e.preventDefault();
+            const factor = e.deltaY > 0 ? 0.90 : 1.11;
+            state.goalZoom = Math.max(0.9, Math.min(12.0, state.goalZoom * factor));
+        }, { passive: false });
+
+        canvas.addEventListener('keydown', function (e) {
+            if (e.key === 'ArrowLeft') { e.preventDefault(); state.yaw -= 0.08; }
+            else if (e.key === 'ArrowRight') { e.preventDefault(); state.yaw += 0.08; }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); state.pitch = Math.min(1.42, state.pitch + 0.08); }
+            else if (e.key === 'ArrowDown') { e.preventDefault(); state.pitch = Math.max(-1.42, state.pitch - 0.08); }
+            else if (e.key === '+' || e.key === '=') { e.preventDefault(); state.goalZoom = Math.min(12.0, state.goalZoom * 1.15); }
+            else if (e.key === '-' || e.key === '_') { e.preventDefault(); state.goalZoom = Math.max(0.9, state.goalZoom * 0.87); }
+            else if (e.key === ']' && state.l1Nodes.length > 0) {
+                e.preventDefault();
+                state.cycleIndex = (state.cycleIndex + 1) % state.l1Nodes.length;
+                const nd = state.l1Nodes[state.cycleIndex];
+                drillIntoCluster(nd.cluster_id, null);
+            } else if (e.key === '[' && state.l1Nodes.length > 0) {
+                e.preventDefault();
+                state.cycleIndex = (state.cycleIndex - 1 + state.l1Nodes.length) % state.l1Nodes.length;
+                const nd = state.l1Nodes[state.cycleIndex];
+                drillIntoCluster(nd.cluster_id, null);
+            } else if (e.key === 'Enter' && state.l1Nodes.length > 0 && state.selectedClusterId === null) {
+                e.preventDefault();
+                drillIntoCluster(state.l1Nodes[0].cluster_id, null);
+            }
+        });
+
+        // Lens & Toolbar Controls
+        const lensButtons = document.querySelectorAll('.lens-btn');
+        lensButtons.forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                const mode = btn.getAttribute('data-lens');
+                state.currentLens = mode;
+                lensButtons.forEach(function (b) {
+                    b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+                });
+                const cap = document.getElementById('prism-axis-caption');
+                clearEl(cap);
+                if (mode === 'divergence') {
+                    cap.appendChild(mkEl('span', null, 'X, Y: Spectral Centroid Manifold · Z (Elevation): Global Divergence & RaBitQ Radius ||x-c||'));
+                    cap.appendChild(mkEl('span', null, 'Peaks = Extremophile / Anisotropic Specialists · Valleys = Conserved Housekeeping Cores'));
+                } else if (mode === 'soar') {
+                    cap.appendChild(mkEl('span', null, 'X, Y: Spectral Centroid Manifold · Z (Elevation): SOAR Multi-Cluster Saddle Bridge Degree'));
+                    cap.appendChild(mkEl('span', null, 'Peaks = Chimeric Multi-Domain & Moonlighting Evolutionary Bridges'));
+                } else {
+                    cap.appendChild(mkEl('span', null, 'X, Y, Z: Global-Mean-Centered Exact Centroid Spectral MDS ([-85, +85] BioVec3)'));
+                    cap.appendChild(mkEl('span', null, 'Keyboard: Arrows = Orbit · +/- = Zoom · [ / ] = Cycle Clusters · Enter = Drill Down'));
+                }
+                if (state.selectedClusterId !== null) {
+                    const sn = state.nodeByCluster.get(state.selectedClusterId);
+                    if (sn) {
+                        const c = nodeLensCoords(sn);
+                        state.goalTargetX = c[0];
+                        state.goalTargetY = c[1];
+                        state.goalTargetZ = c[2];
+                    }
+                }
+                announcePolite('Switched 3D coordinate lens to ' + btn.textContent);
+            });
+        });
+
+        document.getElementById('prism-l0-filter').addEventListener('change', function (e) {
+            state.filterL0 = e.target.value;
+            if (state.filterL0 !== 'all') {
+                const l0id = parseInt(state.filterL0, 10);
+                const l0n = state.l0Nodes.find(function (x) { return x.parent_l0 === l0id; });
+                if (l0n) {
+                    const c = nodeLensCoords(l0n);
+                    state.goalTargetX = c[0];
+                    state.goalTargetY = c[1];
+                    state.goalTargetZ = c[2];
+                    state.goalZoom = 5.2;
+                }
+                announcePolite('Filtered 3D manifold to Level-0 Super-Centroid ' + l0id);
+            } else {
+                state.goalTargetX = 0;
+                state.goalTargetY = 0;
+                state.goalTargetZ = 0;
+                state.goalZoom = 3.1;
+                announcePolite('Showing all 96 Level-0 Super-Centroids');
+            }
+        });
+
+        const btnBridges = document.getElementById('btn-toggle-bridges');
+        btnBridges.addEventListener('click', function () {
+            state.showBridges = !state.showBridges;
+            btnBridges.setAttribute('aria-pressed', state.showBridges ? 'true' : 'false');
+            announcePolite(state.showBridges ? 'SOAR filaments visible' : 'SOAR filaments hidden');
+        });
+
+        document.getElementById('btn-reset-camera').addEventListener('click', function () {
+            state.selectedClusterId = null;
+            state.partnerClusterId = null;
+            state.memberStars = [];
+            state.filterL0 = 'all';
+            document.getElementById('prism-l0-filter').value = 'all';
+            state.goalTargetX = 0;
+            state.goalTargetY = 0;
+            state.goalTargetZ = 0;
+            state.goalZoom = 3.1;
+            announcePolite('Reset 3D PRISM camera to full proteome galaxy view');
+        });
+
+        function renderBridgesSidebar(bridges) {
+            const box = document.getElementById('soar-bridges-list');
+            clearEl(box);
+            bridges.slice(0, 10).forEach(function (b) {
+                const btn = mkEl('button', 'row-btn');
+                btn.type = 'button';
+                const top = mkEl('div', 'row-top');
+                const pairSpan = mkEl('span', null, 'C#' + b.cluster_a + ' (L0:' + b.parent_l0_a + ') ↔ C#' + b.cluster_b + ' (L0:' + b.parent_l0_b + ')');
+                pairSpan.style.color = b.cross_l0 ? '#fb7185' : '#38bdf8';
+                const cntBadge = mkEl('span', 'tag-pill', b.shared_proteins + ' SOAR TIDs');
+                cntBadge.style.background = b.cross_l0 ? 'rgba(244,63,94,0.18)' : 'rgba(56,189,248,0.16)';
+                cntBadge.style.color = b.cross_l0 ? '#fda4af' : '#7dd3fc';
+                top.appendChild(pairSpan);
+                top.appendChild(cntBadge);
+
+                const mid = mkEl('div', null, b.sample_uniprot + ' · ' + b.sample_desc);
+                mid.style.color = '#e2e8f0';
+                const bot = mkEl('div', null, b.sample_organism + (b.is_dark ? ' · [Dark Proteome Bridge]' : ''));
+                bot.style.color = b.is_dark ? '#c084fc' : '#94a3b8';
+                bot.style.fontSize = '0.69rem';
+
+                btn.appendChild(top);
+                btn.appendChild(mid);
+                btn.appendChild(bot);
+                btn.addEventListener('click', function () {
+                    drillIntoCluster(b.cluster_a, b.cluster_b);
+                });
+                box.appendChild(btn);
+            });
+        }
+
+        function drillIntoCluster(clusterId, partnerId) {
+            state.selectedClusterId = clusterId;
+            state.partnerClusterId = partnerId !== undefined ? partnerId : null;
+
+            const n1 = state.nodeByCluster.get(clusterId);
+            const n2 = partnerId !== null ? state.nodeByCluster.get(partnerId) : null;
+            if (n1 && n2) {
+                const c1 = nodeLensCoords(n1);
+                const c2 = nodeLensCoords(n2);
+                state.goalTargetX = (c1[0] + c2[0]) * 0.5;
+                state.goalTargetY = (c1[1] + c2[1]) * 0.5;
+                state.goalTargetZ = (c1[2] + c2[2]) * 0.5;
+                state.goalZoom = 5.4;
+            } else if (n1) {
+                const c1 = nodeLensCoords(n1);
+                state.goalTargetX = c1[0];
+                state.goalTargetY = c1[1];
+                state.goalTargetZ = c1[2];
+                state.goalZoom = 6.5;
+            }
+
+            const qs = partnerId !== null ? ('?partner_id=' + encodeURIComponent(partnerId)) : '';
+            fetch('/api/prism_cluster/' + encodeURIComponent(clusterId) + qs)
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    if (d.error) return;
+                    state.memberStars = d.members || [];
+
+                    document.getElementById('insp-title').textContent =
+                        partnerId !== null
+                            ? ('SOAR Saddle Bridge: C#' + clusterId + ' ↔ C#' + partnerId)
+                            : ('PRISM Leaf Cluster #' + clusterId + ' (' + d.dominant_guild + ')');
+                    document.getElementById('insp-sub').textContent =
+                        'Decoded ' + d.member_count + ' live posting entries in ' + d.query_ms + ' ms (' + d.bridge_count + ' SOAR bridges · ' + d.dark_count + ' dark orphans)';
+
+                    document.getElementById('kv-blk').textContent =
+                        n1 ? ('blk ' + n1.head_blkno + (n1.is_fastscan ? ' (SIMD)' : ' (AOS)')) : ('C#' + clusterId);
+                    document.getElementById('kv-l0').textContent = 'L0 #' + d.parent_l0;
+                    document.getElementById('kv-rad').textContent = d.mean_radial_dist.toFixed(4);
+                    document.getElementById('kv-dipole').textContent = d.max_dipole_bits + ' / 1280b';
+
+                    const piScore = Math.max(8, Math.min(100, Math.round((10.0 - d.mean_pi) / 6.0 * 100)));
+                    document.getElementById('m-val-pi').textContent = 'pI ' + d.mean_pi.toFixed(2);
+                    document.getElementById('m-bar-pi').style.width = piScore + '%';
+
+                    const grvScore = Math.max(8, Math.min(100, Math.round((d.mean_gravy + 1.0) / 2.0 * 100)));
+                    document.getElementById('m-val-gravy').textContent = (d.mean_gravy >= 0 ? '+' : '') + d.mean_gravy.toFixed(2);
+                    document.getElementById('m-bar-gravy').style.width = grvScore + '%';
+
+                    document.getElementById('m-val-dark').textContent = d.dark_pct.toFixed(1) + '% (' + d.dark_count + ')';
+                    document.getElementById('m-bar-dark').style.width = Math.min(100, Math.max(4, d.dark_pct)) + '%';
+
+                    const motifBox = document.getElementById('insp-motifs');
+                    clearEl(motifBox);
+                    motifBox.appendChild(mkEl('strong', null, 'Grouping Signature: '));
+                    motifBox.appendChild(mkEl('span', null, d.grouping_summary));
+
+                    // Walsh-Hadamard Cross-Index Pocket Card
+                    const walshCard = document.getElementById('walsh-card');
+                    const walshList = document.getElementById('walsh-list');
+                    clearEl(walshList);
+                    if (d.pocket_walsh && d.pocket_walsh.axes && d.pocket_walsh.axes.length > 0) {
+                        walshCard.hidden = false;
+                        document.getElementById('walsh-sub').textContent =
+                            'Pocket L2 #' + d.pocket_walsh.l2_centroid + ' ↔ SOAR #' + d.pocket_walsh.soar_centroid +
+                            (d.pocket_walsh.mcsa_triad ? (' · Triad ' + d.pocket_walsh.mcsa_triad) : '');
+                        d.pocket_walsh.axes.forEach(function (ax) {
+                            const item = mkEl('div', 'walsh-item' + (ax.is_soar_boundary ? ' soar-knife' : ''));
+                            const left = mkEl('div');
+                            const codeB = mkEl('strong', null, ax.dipole_code + (ax.is_soar_boundary ? ' [SOAR Knife-Edge]' : ''));
+                            codeB.style.color = ax.is_soar_boundary ? '#fbbf24' : '#38bdf8';
+                            const meanDiv = mkEl('div', null, ax.meaning);
+                            meanDiv.style.color = '#cbd5e1';
+                            left.appendChild(codeB);
+                            left.appendChild(meanDiv);
+                            const signBadge = mkEl('span', 'tag-pill', ax.sign_dir > 0 ? '+1' : '-1');
+                            signBadge.style.background = ax.sign_dir > 0 ? 'rgba(16,185,129,0.18)' : 'rgba(148,163,184,0.16)';
+                            signBadge.style.color = ax.sign_dir > 0 ? '#34d399' : '#cbd5e1';
+                            item.appendChild(left);
+                            item.appendChild(signBadge);
+                            walshList.appendChild(item);
+                        });
+                    } else {
+                        walshCard.hidden = true;
+                    }
+
+                    // Decoded Member List with 1-Click 3D Comparison Dialog
+                    const mList = document.getElementById('cluster-members-list');
+                    clearEl(mList);
+                    const anchorRefId = d.anchor_annotated_id || (d.members[0] && d.members[0].uniprot_id) || null;
+                    (d.members || []).slice(0, 18).forEach(function (m, idx) {
+                        const partnerCompare = (m.uniprot_id === anchorRefId && d.members[1])
+                            ? d.members[1].uniprot_id
+                            : (anchorRefId || m.uniprot_id);
+                        m.partner_id = partnerCompare;
+
+                        const card = mkEl('div', 'row-btn');
+                        const top = mkEl('div', 'row-top');
+                        const idSpan = mkEl('span', null, m.uniprot_id + ' · ctid ' + m.ctid);
+                        idSpan.style.color = m.is_soar_bridge ? '#fb7185' : (m.is_dark ? '#c084fc' : '#38bdf8');
+
+                        const badgeWrap = mkEl('span');
+                        if (m.is_soar_bridge) {
+                            const sb = mkEl('span', 'tag-pill', 'SOAR→C#' + m.soar_partner_cluster);
+                            sb.style.background = 'rgba(244,63,94,0.20)';
+                            sb.style.color = '#fda4af';
+                            badgeWrap.appendChild(sb);
+                        } else if (m.is_dark) {
+                            const db = mkEl('span', 'tag-pill', 'Dark Orphan');
+                            db.style.background = 'rgba(192,132,252,0.18)';
+                            db.style.color = '#e9d5ff';
+                            badgeWrap.appendChild(db);
+                        } else if (m.has_pocket) {
+                            const pb = mkEl('span', 'tag-pill', '3D Pocket L2:' + m.pocket_l2);
+                            pb.style.background = 'rgba(16,185,129,0.18)';
+                            pb.style.color = '#6ee7b7';
+                            badgeWrap.appendChild(pb);
+                        }
+                        top.appendChild(idSpan);
+                        top.appendChild(badgeWrap);
+
+                        const descDiv = mkEl('div', null, m.desc);
+                        descDiv.style.color = '#f1f5f9';
+                        const statDiv = mkEl('div', null,
+                            m.organism + ' · pI ' + m.pi.toFixed(2) + ' · ||x-c||=' + m.radial_dist.toFixed(3) + ' · Dipole ' + m.mut_dipole_popcnt + 'b');
+                        statDiv.style.color = '#94a3b8';
+                        statDiv.style.fontSize = '0.69rem';
+
+                        const actRow = mkEl('div');
+                        actRow.style.display = 'flex';
+                        actRow.style.gap = '6px';
+                        actRow.style.marginTop = '4px';
+
+                        if (partnerCompare && partnerCompare !== m.uniprot_id) {
+                            const cmpBtn = mkEl('button', 'p-btn', '🔬 3D Compare × ' + partnerCompare);
+                            cmpBtn.type = 'button';
+                            cmpBtn.style.padding = '3px 8px';
+                            cmpBtn.style.fontSize = '0.69rem';
+                            cmpBtn.addEventListener('click', function (ev) {
+                                ev.stopPropagation();
+                                openPair3DDialog(m.uniprot_id, partnerCompare, 'Cluster #' + m.cluster_id);
+                            });
+                            actRow.appendChild(cmpBtn);
+                        }
+
+                        card.appendChild(top);
+                        card.appendChild(descDiv);
+                        card.appendChild(statDiv);
+                        if (actRow.firstChild) card.appendChild(actRow);
+                        mList.appendChild(card);
+                    });
+
+                    announcePolite('Decoded PRISM Cluster ' + clusterId + ' with ' + d.member_count + ' members');
+                });
+        }
+
+        // Initial Bootstrap Load
+        resizeCanvas();
+        fetch('/api/prism_index_galaxy')
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                state.meta = data.meta;
+                state.l0Nodes = data.l0_nodes || [];
+                state.l1Nodes = data.l1_nodes || [];
+                state.bridges = data.soar_bridges || [];
+                state.nodeByCluster.clear();
+                state.l1Nodes.forEach(function (n) {
+                    state.nodeByCluster.set(n.cluster_id, n);
+                });
+
+                const m = data.meta;
+                document.getElementById('prism-meta-sub').textContent =
+                    'idx_proteins_prism_embedding (' + m.magic_hex + ') · ' + m.dim + '-D · ' +
+                    m.l0_count + ' L0 -> ' + m.nlist + ' L1 Centroids · ' +
+                    m.total_blocks.toLocaleString() + ' 8KB Blocks · Seed ' + m.rabitq_seed +
+                    ' · Decoded in ' + data.load_ms + ' ms';
+
+                // Populate L0 select + accessible summary table
+                const sel = document.getElementById('prism-l0-filter');
+                const tbody = document.getElementById('a11y-l0-tbody');
+                clearEl(tbody);
+                state.l0Nodes.forEach(function (l0) {
+                    const opt = mkEl('option', null, 'L0 #' + l0.parent_l0 + ' — ' + (l0.guild_label || 'Fold Clade') + ' (' + (l0.bridge_degree || 0) + ' bridges)');
+                    opt.value = String(l0.parent_l0);
+                    sel.appendChild(opt);
+                });
+                state.l0Nodes.slice()
+                    .sort(function (a, b) { return (b.bridge_degree || 0) - (a.bridge_degree || 0); })
+                    .slice(0, 15)
+                    .forEach(function (l0) {
+                        const tr = mkEl('tr');
+                        tr.appendChild(mkEl('td', null, 'L0 #' + l0.parent_l0));
+                        tr.appendChild(mkEl('td', null, '(' + l0.pos_x.toFixed(1) + ', ' + l0.pos_y.toFixed(1) + ', ' + l0.pos_z.toFixed(1) + ')'));
+                        tr.appendChild(mkEl('td', null, l0.mean_member_radius.toFixed(3)));
+                        tr.appendChild(mkEl('td', null, String(l0.bridge_degree || 0)));
+                        tbody.appendChild(tr);
+                    });
+
+                renderBridgesSidebar(state.bridges);
+                requestAnimationFrame(renderFrame);
+
+                // Auto-spotlight the top Cross-L0 SOAR Bridge so the user immediately sees live RaBitQ 3D stars!
+                if (state.bridges.length > 0) {
+                    drillIntoCluster(state.bridges[0].cluster_a, state.bridges[0].cluster_b);
+                } else if (state.l1Nodes.length > 0) {
+                    drillIntoCluster(state.l1Nodes[0].cluster_id, null);
+                }
+            });
+    })();
+    </script>
+</body>
+</html>
+"""
+
+
+@app.route('/prism-galaxy')
+def prism_galaxy_page():
+    return render_template_string(PRISM_GALAXY_HTML_TEMPLATE)
+
+
+@app.route('/api/prism_index_galaxy')
+def api_prism_index_galaxy():
+    import time as _t
+    now_ts = _t.perf_counter()
+    if PRISM_INDEX_GALAXY_CACHE['payload'] and (now_ts - PRISM_INDEX_GALAXY_CACHE['ts']) <= 90.0:
+        return jsonify(PRISM_INDEX_GALAXY_CACHE['payload'])
+
+    t0 = _t.perf_counter()
+    with psycopg.connect(DB_URI, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT magic_hex, dim, nlevels, nlist, centroid_pages, total_blocks,
+                       fan_out, rabitq_seed, ROUND(global_mean_norm::numeric, 5)
+                FROM bio_prism_metapage_info('idx_proteins_prism_embedding'::regclass);
+            """)
+            m_row = cur.fetchone()
+
+            cur.execute("""
+                SELECT level, cluster_id, parent_l0,
+                       ROUND(pos_x::numeric, 3), ROUND(pos_y::numeric, 3), ROUND(pos_z::numeric, 3),
+                       ROUND(divergence_cos::numeric, 5),
+                       ROUND(mean_member_radius::numeric, 4),
+                       ROUND(mean_rabitq_error::numeric, 5),
+                       head_blkno, next_blkno, is_fastscan
+                FROM bio_prism_manifold_3d('idx_proteins_prism_embedding'::regclass, NULL, 9216);
+            """)
+            man_rows = cur.fetchall()
+
+            cur.execute("""
+                SELECT b.cluster_a, b.cluster_b, b.parent_l0_a, b.parent_l0_b,
+                       b.cross_l0, b.shared_proteins,
+                       p.uniprot_id,
+                       regexp_replace(split_part(p.name, ' OS=', 1), '^\\S+\\s+', '') AS prot_desc,
+                       split_part(split_part(p.name, 'OS=', 2), ' OX=', 1) AS organism
+                FROM bio_prism_soar_bridge_graph('idx_proteins_prism_embedding'::regclass, 576, 2) b
+                JOIN proteins p ON p.ctid = b.sample_ctid::tid
+                ORDER BY b.cross_l0 DESC, b.shared_proteins DESC
+                LIMIT 260;
+            """)
+            br_rows = cur.fetchall()
+
+    l0_bridge_deg = {}
+    cluster_bridge_deg = {}
+    bridge_endpoints = set()
+    l0_guild_hint = {}
+    bridges_out = []
+
+    for r in br_rows:
+        ca, cb, l0a, l0b, cross_l0, sh_cnt, uid, pdesc, org = r
+        bridge_endpoints.add(int(ca))
+        bridge_endpoints.add(int(cb))
+        cluster_bridge_deg[int(ca)] = cluster_bridge_deg.get(int(ca), 0) + int(sh_cnt)
+        cluster_bridge_deg[int(cb)] = cluster_bridge_deg.get(int(cb), 0) + int(sh_cnt)
+        l0_bridge_deg[int(l0a)] = l0_bridge_deg.get(int(l0a), 0) + int(sh_cnt)
+        l0_bridge_deg[int(l0b)] = l0_bridge_deg.get(int(l0b), 0) + int(sh_cnt)
+
+        desc_clean = (pdesc or 'Protein').strip()
+        is_dark = ('UNCHARACTERIZED' in desc_clean.upper()) or ('DUF' in desc_clean.upper())
+        if int(l0a) not in l0_guild_hint and not is_dark:
+            l0_guild_hint[int(l0a)] = desc_clean[:34]
+        if int(l0b) not in l0_guild_hint and not is_dark:
+            l0_guild_hint[int(l0b)] = desc_clean[:34]
+
+        bridges_out.append({
+            'cluster_a': int(ca),
+            'cluster_b': int(cb),
+            'parent_l0_a': int(l0a),
+            'parent_l0_b': int(l0b),
+            'cross_l0': bool(cross_l0),
+            'shared_proteins': int(sh_cnt),
+            'sample_uniprot': uid,
+            'sample_desc': desc_clean[:68],
+            'sample_organism': (org or 'Archaeal / Extremophile').strip()[:48],
+            'is_dark': is_dark,
+        })
+
+    l0_nodes = []
+    l1_by_l0 = {}
+    all_l1_map = {}
+
+    for r in man_rows:
+        lvl, cid, pl0, px, py, pz, div_c, mrad, merr, hblk, nblk, is_fs = r
+        obj = {
+            'level': int(lvl),
+            'cluster_id': int(cid),
+            'parent_l0': int(pl0),
+            'pos_x': float(px),
+            'pos_y': float(py),
+            'pos_z': float(pz),
+            'divergence_cos': float(div_c),
+            'mean_member_radius': float(mrad),
+            'mean_rabitq_error': float(merr),
+            'head_blkno': int(hblk),
+            'next_blkno': int(nblk),
+            'is_fastscan': bool(is_fs),
+        }
+        if int(lvl) == 0:
+            obj['bridge_degree'] = l0_bridge_deg.get(int(pl0), 0)
+            obj['guild_label'] = l0_guild_hint.get(int(pl0), f'Proteome Clade #{int(pl0)}')
+            l0_nodes.append(obj)
+        else:
+            obj['bridge_degree'] = cluster_bridge_deg.get(int(cid), 0)
+            all_l1_map[int(cid)] = obj
+            l1_by_l0.setdefault(int(pl0), []).append(obj)
+
+    # Keep 14 representative leaf stars per L0 super-centroid + all SOAR bridge endpoints (~1,500 stars @ 60 FPS)
+    selected_l1 = {}
+    for pl0, clist in l1_by_l0.items():
+        clist.sort(key=lambda x: (x['bridge_degree'], x['divergence_cos']), reverse=True)
+        for item in clist[:14]:
+            selected_l1[item['cluster_id']] = item
+    for ep_cid in bridge_endpoints:
+        if ep_cid in all_l1_map:
+            selected_l1[ep_cid] = all_l1_map[ep_cid]
+
+    for l0 in l0_nodes:
+        rep_list = l1_by_l0.get(l0['parent_l0']) or []
+        l0['rep_leaf_id'] = rep_list[0]['cluster_id'] if rep_list else None
+
+    elapsed_ms = round((_t.perf_counter() - t0) * 1000.0, 1)
+    payload = {
+        'load_ms': elapsed_ms,
+        'meta': {
+            'magic_hex': m_row[0],
+            'dim': int(m_row[1]),
+            'nlevels': int(m_row[2]),
+            'nlist': int(m_row[3]),
+            'l0_count': len(l0_nodes),
+            'centroid_pages': int(m_row[4]),
+            'total_blocks': int(m_row[5]),
+            'fan_out': int(m_row[6]),
+            'rabitq_seed': int(m_row[7]),
+            'global_mean_norm': float(m_row[8]),
+        },
+        'l0_nodes': l0_nodes,
+        'l1_nodes': list(selected_l1.values()),
+        'soar_bridges': bridges_out,
+    }
+    PRISM_INDEX_GALAXY_CACHE['payload'] = payload
+    PRISM_INDEX_GALAXY_CACHE['ts'] = _t.perf_counter()
+    return jsonify(payload)
+
+
+@app.route('/api/prism_cluster/<int:cluster_id>')
+def api_prism_cluster_drilldown(cluster_id):
+    import time as _t
+    from collections import Counter
+
+    t0 = _t.perf_counter()
+    partner_raw = request.args.get('partner_id', '').strip()
+    target_cids = [int(cluster_id)]
+    if partner_raw.isdigit() and int(partner_raw) != int(cluster_id):
+        target_cids.append(int(partner_raw))
+
+    with psycopg.connect(DB_URI, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT m.cluster_id, m.parent_l0, m.ctid_text,
+                       ROUND(m.pos_x::numeric, 3), ROUND(m.pos_y::numeric, 3), ROUND(m.pos_z::numeric, 3),
+                       ROUND(m.radial_dist::numeric, 4), ROUND(m.rabitq_error::numeric, 5),
+                       m.is_soar_bridge, m.soar_partner_cluster, m.mut_dipole_popcnt,
+                       p.uniprot_id,
+                       regexp_replace(split_part(p.name, ' OS=', 1), '^\\S+\\s+', '') AS prot_desc,
+                       split_part(split_part(p.name, 'OS=', 2), ' OX=', 1) AS organism,
+                       COALESCE(isoelectric_point(p.sequence), 6.5) AS pi_val,
+                       COALESCE(gravy_score(p.sequence), -0.15) AS gravy_val,
+                       spr.l2_centroid, spr.soar_centroid, spr.mcsa_triad_signature
+                FROM bio_prism_project_cluster_members_3d('idx_proteins_prism_embedding'::regclass, %s::int[], 450) m
+                JOIN proteins p ON p.ctid = m.ctid_text::tid
+                LEFT JOIN swarm_pocket_ranges spr ON spr.uniprot_id = p.uniprot_id
+                ORDER BY m.is_soar_bridge DESC, (spr.uniprot_id IS NOT NULL) DESC, m.radial_dist ASC
+                LIMIT 140;
+            """, (target_cids,))
+            rows = cur.fetchall()
+
+            pocket_sample = None
+            for r in rows:
+                if r[16] is not None:
+                    pocket_sample = (int(r[16]), int(r[17]) if r[17] is not None else None, r[18])
+                    break
+
+            walsh_payload = None
+            if pocket_sample is not None:
+                cur.execute("""
+                    SELECT axis_idx, sign_dir, is_soar_boundary_axis, dipole_code, biophysical_meaning
+                    FROM bio_explain_walsh_centroid(%s, %s)
+                    ORDER BY axis_idx;
+                """, (pocket_sample[0], pocket_sample[1]))
+                w_rows = cur.fetchall()
+                walsh_payload = {
+                    'l2_centroid': pocket_sample[0],
+                    'soar_centroid': pocket_sample[1],
+                    'mcsa_triad': pocket_sample[2],
+                    'axes': [
+                        {
+                            'axis_idx': int(wr[0]),
+                            'sign_dir': int(wr[1]),
+                            'is_soar_boundary': bool(wr[2]),
+                            'dipole_code': wr[3],
+                            'meaning': wr[4],
+                        }
+                        for wr in w_rows
+                    ],
+                }
+
+    if not rows:
+        return jsonify({'error': f'Cluster {cluster_id} has no live members'}), 404
+
+    members_out = []
+    pi_sum = 0.0
+    grv_sum = 0.0
+    rad_sum = 0.0
+    dark_count = 0
+    bridge_count = 0
+    max_dipole = 0
+    genera = Counter()
+    functions = Counter()
+    anchor_annotated_id = None
+    parent_l0 = int(rows[0][1])
+
+    for r in rows:
+        (
+            cid, pl0, ctid_txt, px, py, pz, rdist, rerr,
+            is_br, part_cid, dip_bits, uid, pdesc, org, pi_v, grv_v,
+            pk_l2, pk_soar, triad_sig
+        ) = r
+        desc_clean = (pdesc or 'Protein').strip()
+        org_clean = (org or 'Unknown organism').strip()
+        genus = org_clean.split()[0] if org_clean else 'Unknown'
+        is_dark = ('UNCHARACTERIZED' in desc_clean.upper()) or ('DUF' in desc_clean.upper())
+        if is_dark:
+            dark_count += 1
+        else:
+            functions[desc_clean[:44]] += 1
+            if anchor_annotated_id is None or pk_l2 is not None:
+                if anchor_annotated_id is None:
+                    anchor_annotated_id = uid
+        if is_br:
+            bridge_count += 1
+        genera[genus] += 1
+        pi_f = float(pi_v)
+        grv_f = float(grv_v)
+        rad_f = float(rdist)
+        pi_sum += pi_f
+        grv_sum += grv_f
+        rad_sum += rad_f
+        if int(dip_bits) > max_dipole:
+            max_dipole = int(dip_bits)
+
+        members_out.append({
+            'cluster_id': int(cid),
+            'parent_l0': int(pl0),
+            'ctid': ctid_txt,
+            'pos_x': float(px),
+            'pos_y': float(py),
+            'pos_z': float(pz),
+            'radial_dist': rad_f,
+            'rabitq_error': float(rerr),
+            'is_soar_bridge': bool(is_br),
+            'soar_partner_cluster': int(part_cid),
+            'mut_dipole_popcnt': int(dip_bits),
+            'uniprot_id': uid,
+            'desc': desc_clean[:74],
+            'organism': org_clean[:50],
+            'pi': round(pi_f, 2),
+            'gravy': round(grv_f, 3),
+            'is_dark': is_dark,
+            'has_pocket': pk_l2 is not None,
+            'pocket_l2': int(pk_l2) if pk_l2 is not None else None,
+        })
+
+    n = max(len(members_out), 1)
+    mean_pi = pi_sum / n
+    mean_gravy = grv_sum / n
+    top_func = functions.most_common(2)
+    top_gen = genera.most_common(3)
+    dominant_guild = top_func[0][0] if top_func else 'Dark-Proteome Conserved Fold'
+    gen_str = ', '.join(f'{g} ({c})' for g, c in top_gen)
+    niche_tag = (
+        'halophilic acidic-surface' if mean_pi < 5.3 else
+        ('alkaliphilic/basic' if mean_pi > 8.4 else 'neutral-pI')
+    )
+    mem_tag = 'transmembrane hydrophobic' if mean_gravy > 0.25 else 'aqueous soluble'
+    grouping_summary = f'{dominant_guild} · {niche_tag}, {mem_tag} guild across {gen_str}'
+
+    return jsonify({
+        'cluster_id': int(cluster_id),
+        'parent_l0': parent_l0,
+        'query_ms': round((_t.perf_counter() - t0) * 1000.0, 1),
+        'member_count': len(members_out),
+        'bridge_count': bridge_count,
+        'dark_count': dark_count,
+        'dark_pct': round(dark_count * 100.0 / n, 1),
+        'mean_pi': round(mean_pi, 2),
+        'mean_gravy': round(mean_gravy, 3),
+        'mean_radial_dist': round(rad_sum / n, 4),
+        'max_dipole_bits': max_dipole,
+        'dominant_guild': dominant_guild,
+        'grouping_summary': grouping_summary,
+        'anchor_annotated_id': anchor_annotated_id,
+        'pocket_walsh': walsh_payload,
+        'members': members_out,
+    })
 
 
 if __name__ == '__main__':
