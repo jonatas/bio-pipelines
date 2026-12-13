@@ -14,10 +14,11 @@ families (`ptfe-to-bioceramic`, `plastics-upcycling`, `cyanide-mine-tailings`,
 
 from __future__ import annotations
 
+import os
 import time
 import psycopg
 
-DB_URI = "postgresql://jonatas@localhost:28818/bio_demo"
+DB_URI = os.getenv("PG_BIO_URL", "postgresql://jonatas@localhost:28818/bio_demo")
 
 
 def sync_bio_domain_atlas(db_uri: str = DB_URI) -> dict[str, int]:
