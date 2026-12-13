@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import gzip
 import time
 import glob
 import socket
@@ -748,16 +749,23 @@ def _ensure_3d_pocket_indexed(cur, uid: str) -> int:
 
     # v4 is the name this builds while the loop below asks the network for
     # v6 first, so a mirrored v6 model would be fetched again rather than
-    # read. Whichever of the two is on disk is the one to read.
+    # read. Whichever of the two is on disk is the one to read, plain or as
+    # the .pdb.gz the AlphaFold tars hold, decided by the first two bytes
+    # as open_structure in discovery_routes does. A download is still
+    # written plain, under the v4 name.
     pdb_path = f"{MODELS_DIR}/AF-{uid}-F1-model_v4.pdb"
-    if not os.path.exists(pdb_path):
-        v6_path = f"{MODELS_DIR}/AF-{uid}-F1-model_v6.pdb"
-        if os.path.exists(v6_path):
-            pdb_path = v6_path
+    v6_path = f"{MODELS_DIR}/AF-{uid}-F1-model_v6.pdb"
+    read_path = next(
+        (c for c in (pdb_path, pdb_path + ".gz", v6_path, v6_path + ".gz") if os.path.exists(c)),
+        None,
+    )
     pdb_str = None
-    if os.path.exists(pdb_path):
+    if read_path:
         try:
-            with open(pdb_path, "r") as f:
+            with open(read_path, "rb") as probe:
+                compressed = probe.read(2) == b"\x1f\x8b"
+            opener = gzip.open if compressed else open
+            with opener(read_path, "rt", encoding="utf-8", errors="replace") as f:
                 content = f.read()
                 if "ATOM" in content and "PARAMETRIC GLOBULAR FOLD" not in content:
                     pdb_str = content
