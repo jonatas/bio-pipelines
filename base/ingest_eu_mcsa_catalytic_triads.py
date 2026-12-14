@@ -45,7 +45,7 @@ from typing import Any
 
 import psycopg
 
-DB_URI = "postgresql://jonatas@localhost:28818/bio_demo"
+DB_URI = os.getenv("PG_BIO_URL", "postgresql://jonatas@localhost:28818/bio_demo")
 MCSA_API_URL = "https://www.ebi.ac.uk/thornton-srv/m-csa/api/entries/"
 
 # Curated extremophile & puzzle-target M-CSA / PDBe metal-cofactor & catalytic-triad templates

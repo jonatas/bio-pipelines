@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
 import time
 import urllib.parse
@@ -52,7 +53,7 @@ from typing import Any
 
 import psycopg
 
-DB_URI = "postgresql://jonatas@localhost:28818/bio_demo"
+DB_URI = os.getenv("PG_BIO_URL", "postgresql://jonatas@localhost:28818/bio_demo")
 UNIPROT_SEARCH_URL = "https://rest.uniprot.org/uniprotkb/search"
 
 # Curated EMBL-EBI UniProtKB query cohorts targeting extremophile bacterial HGT partners

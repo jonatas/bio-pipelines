@@ -33,11 +33,12 @@ Resolves GitHub Issue #29:
 
 from __future__ import annotations
 
+import os
 import time
 from typing import List, Tuple
 import psycopg
 
-DB_URI = "postgresql://jonatas@localhost:28818/bio_demo"
+DB_URI = os.getenv("PG_BIO_URL", "postgresql://jonatas@localhost:28818/bio_demo")
 
 # (family_name, substrate_name, ingested_kekule_or_salt_smiles, canonical_query_smiles, warhead_substructure_smiles, catalytic_role)
 EU_RHEA_CHEBI_SWISSLIPIDS_SUBSTRATES: List[Tuple[str, str, str, str, str, str]] = [
