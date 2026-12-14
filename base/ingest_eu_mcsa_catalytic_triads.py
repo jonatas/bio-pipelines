@@ -37,6 +37,7 @@ Creates and populates:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import time
@@ -333,7 +334,10 @@ def extract_pocket_active_residues(pdb_path: str | None, cx: float, cy: float, c
     found: list[tuple[float, str, int]] = []
     seen_res: set[int] = set()
     try:
-        with open(pdb_path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(pdb_path, "rb") as probe:
+            compressed = probe.read(2) == b"\x1f\x8b"
+        opener = gzip.open if compressed else open
+        with opener(pdb_path, "rt", encoding="utf-8", errors="ignore") as f:
             for ln in f:
                 if not ln.startswith("ATOM  ") or ln[12:16].strip() != "CA":
                     continue

@@ -835,7 +835,7 @@ def _ensure_3d_pocket_indexed(cur, uid: str) -> int:
                  b.arom_min, b.arom_max, b.fsp3_min, b.fsp3_max
              ) qf
         ON CONFLICT (uniprot_id) DO NOTHING;
-    """, (uid, pdb_str, cx, cy, cz, uid, cx, cy, cz, pdb_path))
+    """, (uid, pdb_str, cx, cy, cz, uid, cx, cy, cz, read_path if (read_path and os.path.exists(read_path)) else pdb_path))
     return cur.rowcount
 
 
