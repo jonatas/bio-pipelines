@@ -3734,7 +3734,7 @@ def compare_proteins(id1, id2):
         row = cur.fetchone()
         if row and row[0] and row[1] and row[2] and os.path.exists(row[1]) and os.path.exists(row[2]):
             metrics = row[0] if isinstance(row[0], dict) else json.loads(row[0])
-            with open(row[1], 'r') as f1, open(row[2], 'r') as f2:
+            with open_structure(row[1]) as f1, open_structure(row[2]) as f2:
                 pdb1_cached = f1.read()
                 pdb2_al_cached = f2.read()
             dirty = False
@@ -4275,7 +4275,7 @@ def compare_proteins(id1, id2):
     }
 
     # Save aligned PDB to disk and persist comparison metrics in PostgreSQL swarm_comparison_cache
-    pdb1_path = f"{MODELS_DIR}/AF-{id1}-F1-model_v4.pdb"
+    pdb1_path = model_path(id1)
     pdb2_al_path = os.path.join(ALIGNED_PDB_DIR, f"AF-{id1}_vs_{id2}_aligned.pdb")
     try:
         with open(pdb2_al_path, 'w') as af:
@@ -14308,7 +14308,7 @@ def api_compound_3d(hub_id):
     if not os.path.exists(hub_pdb_path):
         return jsonify({'error': f'Reference PDB not found for {hub_id}'}), 404
 
-    with open(hub_pdb_path, 'r', encoding='utf-8', errors='replace') as fh:
+    with open_structure(hub_pdb_path) as fh:
         hub_pdb_str = fh.read()
 
     hm = prot_meta.get(
@@ -14348,7 +14348,7 @@ def api_compound_3d(hub_id):
             cand_path = os.path.join(aligned_dir, f'AF-{hub_id}_vs_{chal_id}_aligned.pdb')
         if not os.path.exists(cand_path):
             continue
-        with open(cand_path, 'r', encoding='utf-8', errors='replace') as fh:
+        with open_structure(cand_path) as fh:
             chal_pdb_str = fh.read()
         cm = prot_meta.get(
             chal_id,
