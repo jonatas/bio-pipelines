@@ -49,10 +49,20 @@ PG_HOST = os.environ.get("PG_BIO_HOST", "localhost")
 PG_PORT = os.environ.get("PG_BIO_PORT", "28818")
 PG_USER = os.environ.get("PG_BIO_USER", "jonatas")
 
-PG_BASEBACKUP = shutil.which("pg_basebackup") or "/opt/homebrew/bin/pg_basebackup"
-PG_COMBINEBACKUP = shutil.which("pg_combinebackup") or "/opt/homebrew/bin/pg_combinebackup"
-PG_VERIFYBACKUP = shutil.which("pg_verifybackup") or "/opt/homebrew/bin/pg_verifybackup"
-PG_DUMP = shutil.which("pg_dump") or "/opt/homebrew/bin/pg_dump"
+_PG19_BIN = Path("/Users/jonatas/.pgrx/19.0/pgrx-install/bin")
+
+
+def _resolve_pg_tool(tool: str) -> str:
+    cand19 = _PG19_BIN / tool
+    if cand19.is_file():
+        return str(cand19)
+    return shutil.which(tool) or f"/opt/homebrew/bin/{tool}"
+
+
+PG_BASEBACKUP = _resolve_pg_tool("pg_basebackup")
+PG_COMBINEBACKUP = _resolve_pg_tool("pg_combinebackup")
+PG_VERIFYBACKUP = _resolve_pg_tool("pg_verifybackup")
+PG_DUMP = _resolve_pg_tool("pg_dump")
 ZSTD_BIN = shutil.which("zstd") or "/opt/homebrew/bin/zstd"
 
 # Small/medium state & reference tables that are snapshotted in full on every daily delta
@@ -538,15 +548,24 @@ def run_physical_backup(
     wal_state = ensure_wal_summarizer_enabled(db_uri)
     ledger = load_ledger(backup_root)
 
+    with psycopg.connect(db_uri, autocommit=True) as conn:
+        pg_major = int(conn.execute("SHOW server_version_num;").fetchone()[0]) // 10000
+    phys_subdir = f"physical_pg{pg_major}"
+
     prev_manifest = ledger.get("latest_physical_manifest")
     prev_snap_id = ledger.get("latest_physical_snapshot_id")
-    use_incremental = bool(incremental and prev_manifest and Path(prev_manifest).exists())
+    use_incremental = bool(
+        incremental
+        and prev_manifest
+        and Path(prev_manifest).exists()
+        and f"/{phys_subdir}/" in str(prev_manifest)
+    )
 
     now_str = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     kind = "PHYSICAL_INCREMENTAL_DIFF" if use_incremental else "PHYSICAL_FULL_BASE"
     prefix = "phys_inc" if use_incremental else "phys_full"
     snap_id = f"{prefix}_{now_str}"
-    snap_dir = backup_root / "physical_pg18" / snap_id
+    snap_dir = backup_root / phys_subdir / snap_id
     snap_dir.mkdir(parents=True, exist_ok=True)
 
     cmd = [
@@ -582,7 +601,7 @@ def run_physical_backup(
         use_incremental = False
         kind = "PHYSICAL_FULL_BASE"
         snap_id = f"phys_full_{now_str}"
-        snap_dir = backup_root / "physical_pg18" / snap_id
+        snap_dir = backup_root / phys_subdir / snap_id
         snap_dir.mkdir(parents=True, exist_ok=True)
         cmd = [c for c in cmd if not c.startswith("--incremental=")]
         cmd[cmd.index("-D") + 1] = str(snap_dir)

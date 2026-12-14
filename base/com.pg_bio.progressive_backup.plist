@@ -18,7 +18,7 @@
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
-        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <string>/Users/jonatas/.pgrx/19.0/pgrx-install/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>PG_BIO_DB_URI</key>
         <string>postgresql://jonatas@localhost:28818/bio_demo</string>
         <key>PG_BIO_BACKUP_ROOT</key>
